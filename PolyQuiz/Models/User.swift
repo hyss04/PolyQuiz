@@ -11,4 +11,12 @@ struct User {
     let id = UUID()
     var name: String
     var email: String
+    var PFP: String
+    var userRole: UserRole
+}
+
+enum UserRole {
+    case Player
+    case QuizCreator
+    case Admin
 }
