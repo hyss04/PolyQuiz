@@ -18,5 +18,6 @@ struct User {
 enum UserRole {
     case Player
     case QuizCreator
+    case ChallengeHost
     case Admin
 }

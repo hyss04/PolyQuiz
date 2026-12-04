@@ -7,15 +7,11 @@
 
 import SwiftUI
 
+/// Root of the app. For now it opens the Welcome (Sign Up / Log In) screen;
+/// once login works it will switch between Welcome and the main tabs.
 struct ContentView: View {
     var body: some View {
-        VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
-        }
-        .padding()
+        WelcomeView()
     }
 }
 
