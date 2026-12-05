@@ -35,8 +35,8 @@ struct DemoAccount: Identifiable {
 /// Holds the state and logic of the Log In form (MVVM).
 @Observable
 final class LogInViewModel {
-    var email = "" { didSet { emailError = nil } }
-    var password = "" { didSet { passwordError = nil } }
+    var email = "" { didSet { if emailError != nil { emailError = nil } } }
+    var password = "" { didSet { if passwordError != nil { passwordError = nil } } }
     var isPasswordVisible = false
 
     var emailError: String?

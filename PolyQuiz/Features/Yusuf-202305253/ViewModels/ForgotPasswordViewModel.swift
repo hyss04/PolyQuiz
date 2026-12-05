@@ -11,7 +11,7 @@ import Observation
 /// Holds the state of the Reset Password screen (MVVM).
 @Observable
 final class ForgotPasswordViewModel {
-    var email: String { didSet { emailError = nil } }
+    var email: String { didSet { if emailError != nil { emailError = nil } } }
     var emailError: String?
     var banner: Banner?
     var isLoading = false

@@ -120,8 +120,7 @@ private struct SignUpForm: View {
             LabeledField("Password", error: viewModel.passwordError) {
                 PasswordField(placeholder: "Password",
                               text: $viewModel.password,
-                              isVisible: $viewModel.isPasswordVisible,
-                              contentType: .newPassword)
+                              isVisible: $viewModel.isPasswordVisible)
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -457,6 +456,8 @@ struct PasswordField: View {
     let placeholder: String
     @Binding var text: String
     @Binding var isVisible: Bool
+    // Plain `.password`, not `.newPassword`: with `.newPassword` iOS keeps showing its
+    // "Use Strong Password" sheet, which takes the keyboard after the first letter.
     var contentType: UITextContentType = .password
 
     var body: some View {

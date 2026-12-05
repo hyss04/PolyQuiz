@@ -32,9 +32,9 @@ extension UserRole {
 /// The view only reads these properties and calls these methods (MVVM).
 @Observable
 final class SignUpViewModel {
-    var fullName = "" { didSet { fullNameError = nil } }
-    var email = "" { didSet { emailError = nil } }
-    var password = "" { didSet { passwordError = nil } }
+    var fullName = "" { didSet { if fullNameError != nil { fullNameError = nil } } }
+    var email = "" { didSet { if emailError != nil { emailError = nil } } }
+    var password = "" { didSet { if passwordError != nil { passwordError = nil } } }
     var isPasswordVisible = false
     var role: UserRole = .Player
 
