@@ -9,13 +9,9 @@ import SwiftUI
 
 struct ContentView: View {
     var body: some View {
-        VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
-        }
-        .padding()
+        // Sprint 1: opens the Multiplayer Room feature.
+        // The team's real Home / tab bar will replace this later.
+        RoomsFlowView()
     }
 }
 
