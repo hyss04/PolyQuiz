@@ -2,6 +2,756 @@
 //  Auth.swift
 //  PolyQuiz
 //
-//  Created by Hussain Alaali on 29/11/2026.
+//  Feature 1: Registration and Login — Yousif Marhoon (202305253)
+//  Figma screens: Welcome (2:3), Log In (2:66), Sign-up errors (2:130), Wrong password (27:18),
+//  Forgot password (27:86), Reset link sent (27:113), Account pending (27:141).
+//  State and logic live in ViewModels/.
 //
 
+import SwiftUI
+import FirebaseCore
+
+/// Screens that can be pushed on top of the Welcome screen.
+enum AuthRoute: Hashable {
+    case forgotPassword(email: String)
+}
+
+// MARK: - Welcome (Sign Up / Log In)
+
+/// First screen of the app: logo, then a Sign Up or Log In form.
+struct WelcomeView: View {
+    @State private var mode: AuthMode
+    @State private var signUp: SignUpViewModel
+    @State private var logIn: LogInViewModel
+    @State private var path: [AuthRoute] = []
+
+    init(mode: AuthMode = .signUp,
+         signUp: SignUpViewModel = SignUpViewModel(),
+         logIn: LogInViewModel = LogInViewModel()) {
+        _mode = State(initialValue: mode)
+        _signUp = State(initialValue: signUp)
+        _logIn = State(initialValue: logIn)
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            ScrollView {
+                VStack(spacing: 20) {
+                    header
+                    AuthModePicker(selection: $mode)
+
+                    switch mode {
+                    case .signUp:
+                        SignUpForm(viewModel: signUp) { switchTo(.logIn) }
+                    case .logIn:
+                        LogInForm(viewModel: logIn,
+                                  onForgotPassword: { path.append(.forgotPassword(email: logIn.email)) },
+                                  onSignUpTapped: { switchTo(.signUp) })
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 24)
+                .frame(maxWidth: 480)          // keeps the form readable on iPad
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Theme.background)
+            .toolbar(.hidden, for: .navigationBar)
+            .bannerOverlay(mode == .signUp ? $signUp.banner : $logIn.banner)
+            .navigationDestination(for: AuthRoute.self) { route in
+                switch route {
+                case .forgotPassword(let email):
+                    ForgotPasswordView(email: email)
+                }
+            }
+        }
+    }
+
+    private func switchTo(_ newMode: AuthMode) {
+        withAnimation(.snappy) { mode = newMode }
+    }
+
+    private var header: some View {
+        VStack(spacing: 6) {
+            Image(.logo)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 96, height: 96)
+                .accessibilityHidden(true)
+
+            HStack(spacing: 0) {
+                Text("Poly")
+                Text("Quiz")
+                    .padding(.horizontal, 2)
+                    .background(Theme.cyan)
+            }
+            .font(.system(size: 36, weight: .heavy, design: .rounded))
+            .foregroundStyle(Theme.navy)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("PolyQuiz")
+            .accessibilityAddTraits(.isHeader)
+
+            Text("Learn. Compete. Rank up.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+// MARK: - Sign Up form
+
+private struct SignUpForm: View {
+    @Bindable var viewModel: SignUpViewModel
+    @Environment(SessionStore.self) private var session
+    let onLogInTapped: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            LabeledField("Full name", error: viewModel.fullNameError) {
+                TextField("Full name", text: $viewModel.fullName)
+                    .textContentType(.name)
+                    .textInputAutocapitalization(.words)
+            }
+
+            LabeledField("Email", error: viewModel.emailError) {
+                EmailField(text: $viewModel.email)
+            }
+
+            LabeledField("Password", error: viewModel.passwordError) {
+                PasswordField(placeholder: "Password",
+                              text: $viewModel.password,
+                              isVisible: $viewModel.isPasswordVisible,
+                              contentType: .newPassword)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("I am a…")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { roleChips }
+                    VStack(alignment: .leading, spacing: 8) { roleChips }
+                }
+            }
+
+            Button {
+                Task { await viewModel.createAccount(using: session) }
+            } label: {
+                LoadingLabel(title: "Create Account", isLoading: viewModel.isLoading)
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(viewModel.isLoading)
+
+            SwitchModeLink(text: "Already have an account? **Log In**", action: onLogInTapped)
+        }
+    }
+
+    @ViewBuilder private var roleChips: some View {
+        ForEach(UserRole.selectableForSignUp, id: \.self) { role in
+            ChipButton(title: role.title, isSelected: viewModel.role == role) {
+                viewModel.role = role
+            }
+        }
+    }
+}
+
+// MARK: - Log In form
+
+private struct LogInForm: View {
+    @Bindable var viewModel: LogInViewModel
+    @Environment(SessionStore.self) private var session
+    let onForgotPassword: () -> Void
+    let onSignUpTapped: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            LabeledField("Email", error: viewModel.emailError) {
+                EmailField(text: $viewModel.email)
+            }
+
+            VStack(alignment: .trailing, spacing: 10) {
+                LabeledField("Password", error: viewModel.passwordError) {
+                    PasswordField(placeholder: "Password",
+                                  text: $viewModel.password,
+                                  isVisible: $viewModel.isPasswordVisible)
+                }
+                Button("Forgot password?", action: onForgotPassword)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.navy)
+            }
+
+            Button {
+                Task { await viewModel.logIn(using: session) }
+            } label: {
+                LoadingLabel(title: "Log In", isLoading: viewModel.isLoading)
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(viewModel.isLoading)
+
+            #if DEBUG
+            demoAccounts
+            #endif
+
+            SwitchModeLink(text: "New here? **Sign Up**", action: onSignUpTapped)
+        }
+    }
+
+    /// Quick-fill buttons for the test accounts (debug builds only).
+    private var demoAccounts: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Demo accounts")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { demoChips }
+                VStack(alignment: .leading, spacing: 8) { demoChips }
+            }
+        }
+    }
+
+    @ViewBuilder private var demoChips: some View {
+        ForEach(DemoAccount.all) { account in
+            ChipButton(title: account.label, isSelected: viewModel.email == account.email) {
+                viewModel.fill(with: account)
+            }
+            .accessibilityHint("Fills in the \(account.label) test account")
+        }
+    }
+}
+
+// MARK: - Forgot password / Reset link sent
+
+struct ForgotPasswordView: View {
+    @State private var viewModel: ForgotPasswordViewModel
+    @Environment(SessionStore.self) private var session
+    @Environment(\.dismiss) private var dismiss
+
+    init(email: String = "") {
+        _viewModel = State(initialValue: ForgotPasswordViewModel(email: email))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HeaderBand(title: "Reset Password") { dismiss() }
+
+            ScrollView {
+                VStack(spacing: 28) {
+                    if let sentTo = viewModel.sentTo {
+                        sentContent(sentTo)
+                    } else {
+                        requestContent
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 48)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 480)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .bannerOverlay($viewModel.banner)     // sits just under the header, as in the Figma
+        }
+        .background(Theme.background)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    /// Figma 27:86 — ask for the email.
+    private var requestContent: some View {
+        VStack(spacing: 28) {
+            StatusMessage(icon: "envelope",
+                          iconColor: Theme.navy,
+                          fill: Theme.highlight,
+                          title: "Forgot your password?",
+                          message: "Enter the email you signed up with and we will send you a link to reset it.")
+
+            LabeledField("Email", error: viewModel.emailError) {
+                EmailField(text: $viewModel.email)
+            }
+
+            Button {
+                Task { await viewModel.sendResetLink(using: session) }
+            } label: {
+                LoadingLabel(title: "Send reset link", isLoading: viewModel.isLoading)
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(viewModel.isLoading)
+        }
+    }
+
+    /// Figma 27:113 — confirmation after the link was sent.
+    private func sentContent(_ email: String) -> some View {
+        VStack(spacing: 28) {
+            StatusMessage(icon: "checkmark",
+                          iconColor: .white,
+                          fill: Theme.success,
+                          title: "Check your inbox",
+                          message: "We sent a reset link to \(email). It expires in 30 minutes.")
+
+            VStack(spacing: 16) {
+                Button("Back to Log In") { dismiss() }
+                    .buttonStyle(PrimaryButtonStyle())
+
+                Button("Resend link") {
+                    Task { await viewModel.sendResetLink(using: session) }
+                }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.navy)
+            }
+        }
+    }
+}
+
+// MARK: - Account pending approval
+
+/// Figma 27:141 — shown while a Quiz Creator or Challenge Host account waits for an admin.
+struct AccountPendingView: View {
+    let onBackToLogIn: () -> Void
+    let onContinueAsPlayer: () async -> Void
+    @State private var isSwitching = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 28) {
+                StatusMessage(icon: "clock",
+                              iconColor: Theme.ink,
+                              fill: Theme.warning,
+                              title: "Waiting for admin approval",
+                              message: "Quiz Creator and Challenge Host accounts are reviewed by an admin. We will notify you as soon as your account is approved.")
+
+                HStack(spacing: 12) {
+                    Image(systemName: "envelope")
+                        .font(.title3)
+                        .foregroundStyle(Theme.navy)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Request sent")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Usually reviewed within 24 hours")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(14)
+                .pqCard(fill: Theme.highlight, shadow: false)
+                .accessibilityElement(children: .combine)
+
+                VStack(spacing: 14) {
+                    Button("Back to Log In", action: onBackToLogIn)
+                        .buttonStyle(PrimaryButtonStyle())
+                    Button {
+                        Task {
+                            isSwitching = true
+                            await onContinueAsPlayer()
+                            isSwitching = false
+                        }
+                    } label: {
+                        LoadingLabel(title: "Continue as Player", isLoading: isSwitching)
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(isSwitching)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 120)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 480)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Theme.background)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+// MARK: - Small pieces used only by the forms above
+
+/// Button text that turns into a spinner while Firebase is working.
+private struct LoadingLabel: View {
+    let title: String
+    let isLoading: Bool
+
+    var body: some View {
+        ZStack {
+            Text(title).opacity(isLoading ? 0 : 1)
+            if isLoading {
+                ProgressView().tint(.white)
+            }
+        }
+        .accessibilityLabel(isLoading ? "Please wait" : title)
+    }
+}
+
+private struct EmailField: View {
+    @Binding var text: String
+
+    var body: some View {
+        TextField("name@email.com", text: $text)
+            .textContentType(.emailAddress)
+            .keyboardType(.emailAddress)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+    }
+}
+
+private struct SwitchModeLink: View {
+    let text: LocalizedStringKey
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(text).foregroundStyle(Theme.navy)
+        }
+        .font(.subheadline)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: - Auth building blocks
+
+/// Which tab of the Sign Up / Log In switch is selected.
+enum AuthMode: String, CaseIterable, Identifiable {
+    case signUp = "Sign Up"
+    case logIn = "Log In"
+
+    var id: Self { self }
+}
+
+/// Small caption above a bordered input, with an optional red error underneath.
+struct LabeledField<Content: View>: View {
+    let title: String
+    let error: String?
+    @ViewBuilder var content: Content
+
+    init(_ title: String, error: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.error = error
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            content
+                .padding(.horizontal, 16)
+                .frame(minHeight: 52)
+                .background(Theme.surface, in: .rect(cornerRadius: Theme.radius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.radius)
+                        .stroke(error == nil ? Theme.ink : Theme.danger, lineWidth: Theme.border)
+                )
+                .accessibilityHint(error ?? "")
+            if let error {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(Theme.danger)
+            }
+        }
+        .animation(.snappy, value: error)
+    }
+}
+
+/// Password input with a show / hide eye button.
+struct PasswordField: View {
+    let placeholder: String
+    @Binding var text: String
+    @Binding var isVisible: Bool
+    var contentType: UITextContentType = .password
+
+    var body: some View {
+        HStack {
+            Group {
+                if isVisible {
+                    TextField(placeholder, text: $text)
+                } else {
+                    SecureField(placeholder, text: $text)
+                }
+            }
+            .textContentType(contentType)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+
+            Button {
+                isVisible.toggle()
+            } label: {
+                Image(systemName: isVisible ? "eye.slash" : "eye")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isVisible ? "Hide password" : "Show password")
+        }
+    }
+}
+
+/// The black "Sign Up | Log In" switch.
+struct AuthModePicker: View {
+    @Binding var selection: AuthMode
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(AuthMode.allCases) { mode in
+                let isSelected = selection == mode
+                Button {
+                    withAnimation(.snappy) { selection = mode }
+                } label: {
+                    Text(mode.rawValue)
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .foregroundStyle(isSelected ? Color(.systemBackground) : Theme.ink)
+                        .background(isSelected ? Theme.ink : .clear,
+                                    in: .rect(cornerRadius: Theme.radius - 3))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Theme.muted, in: .rect(cornerRadius: Theme.radius))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.radius)
+                .stroke(Theme.ink, lineWidth: Theme.border)
+        )
+    }
+}
+
+/// Rounded chip with a black outline; filled black when selected.
+struct ChipButton: View {
+    let title: String
+    var isSelected = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .fixedSize()
+                .padding(.horizontal, 16)
+                .frame(minHeight: 34)
+                .foregroundStyle(isSelected ? Color(.systemBackground) : Theme.ink)
+                .background(isSelected ? Theme.ink : Theme.surface, in: .capsule)
+                .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// Navy header with a cyan underline and a back button (Reset Password, Settings, …).
+struct HeaderBand: View {
+    let title: String
+    var onBack: (() -> Void)?
+
+    var body: some View {
+        ZStack {
+            Text(title)
+                .font(.title3.bold())
+                .foregroundStyle(.white)
+                .accessibilityAddTraits(.isHeader)
+
+            if let onBack {
+                HStack {
+                    Button(action: onBack) {
+                        Image(systemName: "chevron.left")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.rect)
+                    }
+                    .accessibilityLabel("Back")
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+            }
+        }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .background(Theme.navy.ignoresSafeArea(edges: .top))
+        .overlay(alignment: .bottom) {
+            Theme.cyan.frame(height: 4)
+        }
+    }
+}
+
+/// Big round icon with a title and a short explanation underneath.
+struct StatusMessage: View {
+    let icon: String
+    let iconColor: Color
+    let fill: Color
+    let title: String
+    let message: String
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: icon)
+                .font(.system(size: 34, weight: .bold))
+                .foregroundStyle(iconColor)
+                .frame(width: 96, height: 96)
+                .background(fill, in: .circle)
+                .background(Theme.surface, in: .circle)   // solid layer so the shadow doesn't show through
+                .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
+                .background(
+                    Circle()
+                        .fill(Theme.ink)
+                        .offset(x: Theme.shadowOffset, y: Theme.shadowOffset)
+                )
+                .accessibilityHidden(true)
+
+            Text(title)
+                .font(.title2.bold())
+                .foregroundStyle(Theme.ink)
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 20)
+        }
+    }
+}
+
+/// Red or green message card with a hard shadow.
+struct BannerView: View {
+    let banner: Banner
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(banner.title)
+                .font(.subheadline.bold())
+            Text(banner.message)
+                .font(.caption)
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .pqCard(fill: banner.kind == .error ? Theme.danger : Theme.success)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension View {
+    /// Shows a banner at the top of the screen and hides it again after a few seconds.
+    func bannerOverlay(_ banner: Binding<Banner?>, topPadding: CGFloat = 8) -> some View {
+        overlay(alignment: .top) {
+            if let current = banner.wrappedValue {
+                BannerView(banner: current)
+                    .padding(.horizontal, 20)
+                    .padding(.top, topPadding)
+                    .frame(maxWidth: 480)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .onTapGesture { banner.wrappedValue = nil }
+                    .task(id: current) {
+                        AccessibilityNotification.Announcement(current.title).post()
+                        try? await Task.sleep(for: .seconds(4))
+                        banner.wrappedValue = nil
+                    }
+            }
+        }
+        .animation(.snappy, value: banner.wrappedValue)
+    }
+}
+
+/// Navy button with the hard offset shadow used across PolyQuiz.
+struct PrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        PressableButtonBody(configuration: configuration,
+                            fill: Theme.navy,
+                            textColor: .white,
+                            isEnabled: isEnabled)
+    }
+}
+
+/// White button with a black outline and the same hard shadow.
+struct SecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        PressableButtonBody(configuration: configuration,
+                            fill: Theme.surface,
+                            textColor: Theme.navy,
+                            isEnabled: isEnabled)
+    }
+}
+
+/// The look shared by both button styles: the button sinks into its shadow when pressed.
+private struct PressableButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let fill: Color
+    let textColor: Color
+    let isEnabled: Bool
+
+    var body: some View {
+        let offset = configuration.isPressed ? Theme.shadowOffset : 0
+        configuration.label
+            .font(.headline)
+            .foregroundStyle(textColor)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(fill, in: .rect(cornerRadius: Theme.radius))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.radius)
+                    .stroke(Theme.ink, lineWidth: Theme.border)
+            )
+            .background(
+                RoundedRectangle(cornerRadius: Theme.radius)
+                    .fill(Theme.ink)
+                    .offset(x: Theme.shadowOffset - offset, y: Theme.shadowOffset - offset)
+            )
+            .offset(x: offset, y: offset)
+            .opacity(isEnabled ? 1 : 0.5)
+    }
+}
+
+// MARK: - Previews
+
+extension SessionStore {
+    /// A session for Xcode previews (previews don't run the app delegate that sets up Firebase).
+    static var preview: SessionStore {
+        if FirebaseApp.app() == nil { FirebaseApp.configure() }
+        return SessionStore()
+    }
+}
+
+#Preview("Sign Up") {
+    WelcomeView()
+        .environment(SessionStore.preview)
+}
+
+#Preview("Sign Up — errors") {
+    let viewModel = SignUpViewModel()
+    viewModel.fullName = "Hussain Alaali"
+    viewModel.email = "hussain@poly"
+    viewModel.password = "1234"
+    viewModel.validate()
+    return WelcomeView(signUp: viewModel)
+        .environment(SessionStore.preview)
+}
+
+#Preview("Log In — wrong password") {
+    let viewModel = LogInViewModel()
+    viewModel.email = "hussain@poly.edu"
+    viewModel.password = "12345678"
+    viewModel.showLoginFailed()
+    return WelcomeView(mode: .logIn, logIn: viewModel)
+        .environment(SessionStore.preview)
+}
+
+#Preview("Forgot password") {
+    NavigationStack { ForgotPasswordView(email: "hussain@poly.edu") }
+        .environment(SessionStore.preview)
+}
+
+#Preview("Account pending") {
+    AccountPendingView(onBackToLogIn: {}, onContinueAsPlayer: {})
+}
+
+#Preview("Dark") {
+    WelcomeView()
+        .environment(SessionStore.preview)
+        .preferredColorScheme(.dark)
+}

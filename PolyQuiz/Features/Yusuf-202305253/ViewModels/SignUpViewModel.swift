@@ -8,14 +8,6 @@
 import Foundation
 import Observation
 
-/// Which tab of the Sign Up / Log In switch is selected.
-enum AuthMode: String, CaseIterable, Identifiable {
-    case signUp = "Sign Up"
-    case logIn = "Log In"
-
-    var id: Self { self }
-}
-
 /// Roles a new user can choose on the Sign Up form.
 /// Admin is not listed: admin accounts are not self-registered.
 extension UserRole {
@@ -29,29 +21,67 @@ extension UserRole {
         case .Admin:         "Admin"
         }
     }
+
+    /// Quiz Creator and Challenge Host accounts wait for an admin before they can be used.
+    var needsAdminApproval: Bool {
+        self == .QuizCreator || self == .ChallengeHost
+    }
 }
 
-/// Holds the state and logic of the Welcome (Sign Up) screen.
+/// Holds the state and logic of the Sign Up form.
 /// The view only reads these properties and calls these methods (MVVM).
 @Observable
 final class SignUpViewModel {
-    var mode: AuthMode = .signUp
-
-    var fullName = ""
-    var email = ""
-    var password = ""
+    var fullName = "" { didSet { fullNameError = nil } }
+    var email = "" { didSet { emailError = nil } }
+    var password = "" { didSet { passwordError = nil } }
     var isPasswordVisible = false
     var role: UserRole = .Player
 
-    /// Minimal check so the button only enables once every field has something in it.
-    /// Full validation and the Firebase call come in the next step.
-    var canSubmit: Bool {
-        !fullName.trimmingCharacters(in: .whitespaces).isEmpty
-            && !email.trimmingCharacters(in: .whitespaces).isEmpty
-            && !password.isEmpty
+    // Errors shown under each field (nil = no error).
+    var fullNameError: String?
+    var emailError: String?
+    var passwordError: String?
+
+    var banner: Banner?
+    var isLoading = false
+
+    /// Checks every field and fills in the error messages. Returns true when all are valid.
+    @discardableResult
+    func validate() -> Bool {
+        fullNameError = fullName.trimmingCharacters(in: .whitespaces).isEmpty
+            ? "Enter your full name" : nil
+        emailError = AuthValidation.emailError(for: email)
+        passwordError = password.count < AuthValidation.minimumPasswordLength
+            ? "At least \(AuthValidation.minimumPasswordLength) characters" : nil
+
+        let isValid = fullNameError == nil && emailError == nil && passwordError == nil
+        banner = isValid ? nil : .fixFields
+        return isValid
     }
 
-    func createAccount() {
-        // TODO: validate fields and create the account with Firebase Auth.
+    /// Creates the account. On success the session changes and ContentView
+    /// moves on by itself (to Home, or to "Waiting for admin approval").
+    func createAccount(using session: SessionStore) async {
+        guard validate(), !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
+
+        do {
+            try await session.signUp(name: fullName.trimmingCharacters(in: .whitespaces),
+                                     email: email.trimmingCharacters(in: .whitespaces),
+                                     password: password,
+                                     role: role)
+        } catch {
+            let problem = AuthProblem(error)
+            switch problem.field {
+            case .email:    emailError = problem.message
+            case .password: passwordError = problem.message
+            case .none:     break
+            }
+            banner = problem.field == .none
+                ? Banner(kind: .error, title: "Couldn't create account", message: problem.message)
+                : .fixFields
+        }
     }
 }

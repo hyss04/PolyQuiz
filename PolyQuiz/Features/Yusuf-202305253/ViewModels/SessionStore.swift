@@ -1,0 +1,223 @@
+//
+//  SessionStore.swift
+//  PolyQuiz
+//
+//  Feature 1: Registration and Login — Yousif Marhoon (202305253)
+//
+//  The logged-in user for the whole app. ContentView creates one and shares it with
+//  every screen through the environment:
+//
+//      @Environment(SessionStore.self) private var session
+//      session.user?.name
+//
+//  Firebase Auth checks the email and password; the rest of the profile
+//  (name, role, status, …) lives in Firestore at users/{uid}.
+//
+
+import Foundation
+import Observation
+import FirebaseAuth
+import FirebaseFirestore
+
+@Observable
+final class SessionStore {
+    enum State: Equatable {
+        case loading        // checking whether someone is already logged in
+        case signedOut
+        case signedIn(User)
+    }
+
+    private(set) var state: State = .loading
+
+    /// The logged-in user, or nil when nobody is logged in.
+    var user: User? {
+        if case .signedIn(let user) = state { return user }
+        return nil
+    }
+
+    private let auth = Auth.auth()
+    private let users = Firestore.firestore().collection("users")
+    private var listener: AuthStateDidChangeListenerHandle?
+
+    /// True while signUp / logIn are running, so the listener below doesn't load the
+    /// profile a second time (or before sign-up has saved it).
+    private var isAuthenticating = false
+
+    init() {
+        // Firebase keeps the user logged in between launches; this fires once at start
+        // and again every time someone logs in or out.
+        listener = auth.addStateDidChangeListener { [weak self] _, firebaseUser in
+            Task { @MainActor in
+                await self?.handleAuthChange(firebaseUser)
+            }
+        }
+    }
+
+    // MARK: - Actions
+
+    /// Creates the Firebase account and the user's profile document.
+    /// `status` is only passed for the built-in demo accounts; normally the role decides it.
+    func signUp(name: String, email: String, password: String, role: UserRole,
+                status: AccountStatus? = nil) async throws {
+        isAuthenticating = true
+        defer { isAuthenticating = false }
+
+        let result = try await auth.createUser(withEmail: email, password: password)
+        let newUser = User(id: result.user.uid,
+                        name: name,
+                        email: email,
+                        userRole: role,
+                        status: status ?? (role.needsAdminApproval ? .pending : .approved))
+        do {
+            try await save(newUser)
+        } catch {
+            // Don't leave a login without a profile behind: undo it so the user can retry.
+            try? await result.user.delete()
+            throw error
+        }
+        state = .signedIn(newUser)
+    }
+
+    func logIn(email: String, password: String) async throws {
+        isAuthenticating = true
+        defer { isAuthenticating = false }
+
+        let result = try await auth.signIn(withEmail: email, password: password)
+        state = .signedIn(try await loadProfile(for: result.user))
+    }
+
+    func sendPasswordReset(to email: String) async throws {
+        try await auth.sendPasswordReset(withEmail: email)
+    }
+
+    func logOut() {
+        try? auth.signOut()
+        state = .signedOut
+    }
+
+    /// A pending Quiz Creator / Challenge Host can start playing straight away as a Player.
+    func continueAsPlayer() async throws {
+        guard var user else { return }
+        user.userRole = .Player
+        user.status = .approved
+        try await save(user)
+        state = .signedIn(user)
+    }
+
+    // MARK: - Firestore
+
+    private func save(_ user: User) async throws {
+        let data = try Firestore.Encoder().encode(user)
+        let document = users.document(user.id)
+        // Firestore keeps retrying while it can't reach the server; stop waiting after 10 s.
+        try await withTimeout(seconds: 10) {
+            try await document.setData(data)
+        }
+    }
+
+    /// Reads users/{uid}. If the document is missing (e.g. it was deleted in the console),
+    /// a basic Player profile is created so the app still works.
+    private func loadProfile(for firebaseUser: FirebaseAuth.User) async throws -> User {
+        let document = try await withTimeout(seconds: 10) { [users] in
+            try await users.document(firebaseUser.uid).getDocument()
+        }
+        if document.exists {
+            return try document.data(as: User.self)
+        }
+        let email = firebaseUser.email ?? ""
+        let user = User(id: firebaseUser.uid,
+                        name: firebaseUser.displayName ?? email.components(separatedBy: "@").first ?? "Player",
+                        email: email,
+                        userRole: .Player,
+                        status: .approved)
+        try await save(user)
+        return user
+    }
+
+    private func handleAuthChange(_ firebaseUser: FirebaseAuth.User?) async {
+        guard let firebaseUser else {
+            state = .signedOut
+            return
+        }
+        // signUp / logIn load the profile themselves.
+        if isAuthenticating || user?.id == firebaseUser.uid { return }
+        do {
+            state = .signedIn(try await loadProfile(for: firebaseUser))
+        } catch {
+            // The profile could not be read (e.g. offline): ask the user to log in again.
+            logOut()
+        }
+    }
+}
+
+// MARK: - Timeout
+
+struct DatabaseTimeoutError: LocalizedError {
+    var errorDescription: String? {
+        "Couldn't reach the PolyQuiz database. Check your connection and try again."
+    }
+}
+
+/// Runs `operation`, but throws `DatabaseTimeoutError` if it takes longer than `seconds`.
+/// Firestore calls can't be cancelled, so this doesn't wait for them: whichever finishes
+/// first (the operation or the timer) decides the result, and the other is ignored.
+func withTimeout<T>(seconds: Double, _ operation: @escaping () async throws -> T) async throws -> T {
+    let finished = FinishFlag()
+    return try await withCheckedThrowingContinuation { continuation in
+        Task {
+            do {
+                let value = try await operation()
+                if finished.claim() { continuation.resume(returning: value) }
+            } catch {
+                if finished.claim() { continuation.resume(throwing: error) }
+            }
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            if finished.claim() { continuation.resume(throwing: DatabaseTimeoutError()) }
+        }
+    }
+}
+
+/// Makes sure only the first finisher resumes the continuation.
+private final class FinishFlag {
+    private var isFinished = false
+
+    func claim() -> Bool {
+        if isFinished { return false }
+        isFinished = true
+        return true
+    }
+}
+
+// MARK: - Friendly error messages
+
+/// What went wrong, in words the user understands, and which field it belongs to.
+struct AuthProblem {
+    enum Field { case email, password, none }
+
+    let field: Field
+    let message: String
+
+    init(_ error: Error) {
+        let code = AuthErrorCode(rawValue: (error as NSError).code)
+        switch code {
+        case .wrongPassword, .invalidCredential, .userNotFound:
+            field = .password; message = "Incorrect email or password"
+        case .emailAlreadyInUse:
+            field = .email; message = "An account with this email already exists"
+        case .invalidEmail:
+            field = .email; message = "Enter a valid email address"
+        case .weakPassword:
+            field = .password; message = "Choose a stronger password"
+        case .networkError:
+            field = .none; message = "No internet connection. Try again."
+        case .tooManyRequests:
+            field = .none; message = "Too many attempts. Wait a moment and try again."
+        default:
+            field = .none; message = error.localizedDescription
+        }
+    }
+
+    var isWrongCredentials: Bool { message == "Incorrect email or password" }
+}
