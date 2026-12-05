@@ -35,13 +35,16 @@ final class SignUpViewModel {
     var fullName = "" { didSet { if fullNameError != nil { fullNameError = nil } } }
     var email = "" { didSet { if emailError != nil { emailError = nil } } }
     var password = "" { didSet { if passwordError != nil { passwordError = nil } } }
+    var confirmPassword = "" { didSet { if confirmPasswordError != nil { confirmPasswordError = nil } } }
     var isPasswordVisible = false
+    var isConfirmPasswordVisible = false
     var role: UserRole = .Player
 
     // Errors shown under each field (nil = no error).
     var fullNameError: String?
     var emailError: String?
     var passwordError: String?
+    var confirmPasswordError: String?
 
     var banner: Banner?
     var isLoading = false
@@ -54,8 +57,16 @@ final class SignUpViewModel {
         emailError = AuthValidation.emailError(for: email)
         passwordError = password.count < AuthValidation.minimumPasswordLength
             ? "At least \(AuthValidation.minimumPasswordLength) characters" : nil
+        if confirmPassword.isEmpty {
+            confirmPasswordError = "Re-enter your password"
+        } else if confirmPassword != password {
+            confirmPasswordError = "Passwords don't match"
+        } else {
+            confirmPasswordError = nil
+        }
 
         let isValid = fullNameError == nil && emailError == nil && passwordError == nil
+            && confirmPasswordError == nil
         banner = isValid ? nil : .fixFields
         return isValid
     }

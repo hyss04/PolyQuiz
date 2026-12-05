@@ -2,7 +2,7 @@
 //  Auth.swift
 //  PolyQuiz
 //
-//  Feature 1: Registration and Login — Yousif Marhoon (202305253)
+//  Feature 1: Registration and Login — Yusuf Marhoon (202305253)
 //  Figma screens: Welcome (2:3), Log In (2:66), Sign-up errors (2:130), Wrong password (27:18),
 //  Forgot password (27:86), Reset link sent (27:113), Account pending (27:141).
 //  State and logic live in ViewModels/.
@@ -45,8 +45,7 @@ struct WelcomeView: View {
                         SignUpForm(viewModel: signUp) { switchTo(.logIn) }
                     case .logIn:
                         LogInForm(viewModel: logIn,
-                                  onForgotPassword: { path.append(.forgotPassword(email: logIn.email)) },
-                                  onSignUpTapped: { switchTo(.signUp) })
+                                  onForgotPassword: { path.append(.forgotPassword(email: logIn.email)) })
                     }
                 }
                 .padding(.horizontal, 20)
@@ -117,10 +116,21 @@ private struct SignUpForm: View {
                 EmailField(text: $viewModel.email)
             }
 
+            // `.oneTimeCode` stops iOS from spotting a "new account" form (password +
+            // confirm) and showing its "Use Strong Password" sheet, which takes over
+            // the keyboard after the first letter.
             LabeledField("Password", error: viewModel.passwordError) {
                 PasswordField(placeholder: "Password",
                               text: $viewModel.password,
-                              isVisible: $viewModel.isPasswordVisible)
+                              isVisible: $viewModel.isPasswordVisible,
+                              contentType: .oneTimeCode)
+            }
+
+            LabeledField("Confirm password", error: viewModel.confirmPasswordError) {
+                PasswordField(placeholder: "Re-enter password",
+                              text: $viewModel.confirmPassword,
+                              isVisible: $viewModel.isConfirmPasswordVisible,
+                              contentType: .oneTimeCode)
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -160,7 +170,6 @@ private struct LogInForm: View {
     @Bindable var viewModel: LogInViewModel
     @Environment(SessionStore.self) private var session
     let onForgotPassword: () -> Void
-    let onSignUpTapped: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -190,8 +199,7 @@ private struct LogInForm: View {
             #if DEBUG
             demoAccounts
             #endif
-
-            SwitchModeLink(text: "New here? **Sign Up**", action: onSignUpTapped)
+            // No "New here? Sign Up" link: the Sign Up tab at the top already does this (DC-22).
         }
     }
 
@@ -456,7 +464,7 @@ struct PasswordField: View {
     let placeholder: String
     @Binding var text: String
     @Binding var isVisible: Bool
-    // Plain `.password`, not `.newPassword`: with `.newPassword` iOS keeps showing its
+    // Plain `.password` by default, never `.newPassword`: that makes iOS show its
     // "Use Strong Password" sheet, which takes the keyboard after the first letter.
     var contentType: UITextContentType = .password
 
@@ -728,6 +736,7 @@ extension SessionStore {
     viewModel.fullName = "Hussain Alaali"
     viewModel.email = "hussain@poly"
     viewModel.password = "1234"
+    viewModel.confirmPassword = "12345"
     viewModel.validate()
     return WelcomeView(signUp: viewModel)
         .environment(SessionStore.preview)
