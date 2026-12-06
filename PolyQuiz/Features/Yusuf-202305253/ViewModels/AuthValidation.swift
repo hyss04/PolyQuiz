@@ -2,7 +2,7 @@
 //  AuthValidation.swift
 //  PolyQuiz
 //
-//  Feature 1: Registration and Login — Yousif Marhoon (202305253)
+//  Feature 1: Registration and Login — Yusuf (202305253)
 //  Input rules and the top-of-screen banner shared by the auth ViewModels.
 //
 

@@ -2,7 +2,7 @@
 //  SignUpViewModel.swift
 //  PolyQuiz
 //
-//  Feature 1: Registration and Login — Yousif Marhoon (202305253)
+//  Feature 1: Registration and Login — Yusuf (202305253)
 //
 
 import Foundation
@@ -32,10 +32,10 @@ extension UserRole {
 /// The view only reads these properties and calls these methods (MVVM).
 @Observable
 final class SignUpViewModel {
-    var fullName = "" { didSet { if fullNameError != nil { fullNameError = nil } } }
-    var email = "" { didSet { if emailError != nil { emailError = nil } } }
-    var password = "" { didSet { if passwordError != nil { passwordError = nil } } }
-    var confirmPassword = "" { didSet { if confirmPasswordError != nil { confirmPasswordError = nil } } }
+    var fullName = "" { didSet { if fullName != oldValue { fullNameError = nil } } }
+    var email = "" { didSet { if email != oldValue { emailError = nil } } }
+    var password = "" { didSet { if password != oldValue { passwordError = nil } } }
+    var confirmPassword = "" { didSet { if confirmPassword != oldValue { confirmPasswordError = nil } } }
     var isPasswordVisible = false
     var isConfirmPasswordVisible = false
     var role: UserRole = .Player

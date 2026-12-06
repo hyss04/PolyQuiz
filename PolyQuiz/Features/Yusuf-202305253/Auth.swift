@@ -239,7 +239,7 @@ struct ForgotPasswordView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HeaderBand(title: "Reset Password") { dismiss() }
+            HeaderBand(title: "Reset Password", onBack: { dismiss() })
 
             ScrollView {
                 VStack(spacing: 28) {
@@ -373,7 +373,7 @@ struct AccountPendingView: View {
 // MARK: - Small pieces used only by the forms above
 
 /// Button text that turns into a spinner while Firebase is working.
-private struct LoadingLabel: View {
+struct LoadingLabel: View {
     let title: String
     let isLoading: Bool
 
@@ -547,39 +547,60 @@ struct ChipButton: View {
     }
 }
 
-/// Navy header with a cyan underline and a back button (Reset Password, Settings, …).
-struct HeaderBand: View {
+/// Navy header with a cyan underline (Reset Password, Settings, Profile, …).
+/// Optional buttons can sit on the left (usually Back) and on the right.
+struct HeaderBand<Leading: View, Trailing: View>: View {
     let title: String
-    var onBack: (() -> Void)?
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
 
     var body: some View {
         ZStack {
             Text(title)
                 .font(.title3.bold())
                 .foregroundStyle(.white)
+                .lineLimit(1)
+                .padding(.horizontal, 96)          // keeps long titles clear of the buttons
                 .accessibilityAddTraits(.isHeader)
 
-            if let onBack {
-                HStack {
-                    Button(action: onBack) {
-                        Image(systemName: "chevron.left")
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .contentShape(.rect)
-                    }
-                    .accessibilityLabel("Back")
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
+            HStack(spacing: 0) {
+                leading
+                Spacer()
+                trailing
             }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
         }
         .padding(.vertical, 12)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, minHeight: 68)
         .background(Theme.navy.ignoresSafeArea(edges: .top))
         .overlay(alignment: .bottom) {
             Theme.cyan.frame(height: 4)
         }
+    }
+}
+
+extension HeaderBand where Leading == HeaderBackButton?, Trailing == EmptyView {
+    /// Title with an optional Back button.
+    init(title: String, onBack: (() -> Void)? = nil) {
+        self.init(title: title,
+                  leading: { if let onBack { HeaderBackButton(action: onBack) } },
+                  trailing: { EmptyView() })
+    }
+}
+
+/// The white chevron in the top-left of a HeaderBand.
+struct HeaderBackButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.left")
+                .font(.title3.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+        }
+        .accessibilityLabel("Back")
     }
 }
 

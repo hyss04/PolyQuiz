@@ -2,7 +2,7 @@
 //  LogInViewModel.swift
 //  PolyQuiz
 //
-//  Feature 1: Registration and Login — Yousif Marhoon (202305253)
+//  Feature 1: Registration and Login — Yusuf (202305253)
 //
 
 import Foundation
@@ -35,8 +35,8 @@ struct DemoAccount: Identifiable {
 /// Holds the state and logic of the Log In form (MVVM).
 @Observable
 final class LogInViewModel {
-    var email = "" { didSet { if emailError != nil { emailError = nil } } }
-    var password = "" { didSet { if passwordError != nil { passwordError = nil } } }
+    var email = "" { didSet { if email != oldValue { emailError = nil } } }
+    var password = "" { didSet { if password != oldValue { passwordError = nil } } }
     var isPasswordVisible = false
 
     var emailError: String?

@@ -2,7 +2,7 @@
 //  SessionStore.swift
 //  PolyQuiz
 //
-//  Feature 1: Registration and Login — Yousif Marhoon (202305253)
+//  Feature 1: Registration and Login — Yusuf (202305253)
 //
 //  The logged-in user for the whole app. ContentView creates one and shares it with
 //  every screen through the environment:
@@ -102,6 +102,41 @@ final class SessionStore {
         user.status = .approved
         try await save(user)
         state = .signedIn(user)
+    }
+
+    // MARK: - Profile (Feature 2)
+
+    /// Saves a new username and favourite categories (Edit Profile).
+    func updateProfile(name: String, favouriteCategories: [String]) async throws {
+        guard var user else { return }
+        user.name = name
+        user.favouriteCategories = favouriteCategories
+        try await save(user)
+        state = .signedIn(user)
+    }
+
+    /// Firebase only lets a user change their password if they logged in recently,
+    /// so the current password is checked again first.
+    func changePassword(current: String, new: String) async throws {
+        let firebaseUser = try await reauthenticate(password: current)
+        try await firebaseUser.updatePassword(to: new)
+    }
+
+    /// Deletes the profile data, then the login itself, and returns to the Welcome screen.
+    func deleteAccount(password: String) async throws {
+        let firebaseUser = try await reauthenticate(password: password)
+        try await ProfileService().deleteAllData(for: firebaseUser.uid)
+        try await firebaseUser.delete()
+        state = .signedOut
+    }
+
+    private func reauthenticate(password: String) async throws -> FirebaseAuth.User {
+        guard let firebaseUser = auth.currentUser, let email = firebaseUser.email else {
+            throw NSError(domain: AuthErrorDomain, code: AuthErrorCode.userNotFound.rawValue)
+        }
+        let credential = EmailAuthProvider.credential(withEmail: email, password: password)
+        try await firebaseUser.reauthenticate(with: credential)
+        return firebaseUser
     }
 
     // MARK: - Firestore

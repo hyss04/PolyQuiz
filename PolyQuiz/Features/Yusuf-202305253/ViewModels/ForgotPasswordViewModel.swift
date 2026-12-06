@@ -2,7 +2,7 @@
 //  ForgotPasswordViewModel.swift
 //  PolyQuiz
 //
-//  Feature 1: Registration and Login — Yousif Marhoon (202305253)
+//  Feature 1: Registration and Login — Yusuf (202305253)
 //
 
 import Foundation
@@ -11,7 +11,7 @@ import Observation
 /// Holds the state of the Reset Password screen (MVVM).
 @Observable
 final class ForgotPasswordViewModel {
-    var email: String { didSet { if emailError != nil { emailError = nil } } }
+    var email: String { didSet { if email != oldValue { emailError = nil } } }
     var emailError: String?
     var banner: Banner?
     var isLoading = false

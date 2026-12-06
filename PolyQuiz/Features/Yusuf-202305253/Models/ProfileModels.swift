@@ -1,0 +1,95 @@
+//
+//  ProfileModels.swift
+//  PolyQuiz
+//
+//  Feature 2: Player Profile and Progress History — Yusuf (202305253)
+//
+//  Data shown on the Profile screens. Stored in Firestore under the user's document:
+//      users/{uid}/results/{id}        one finished game (written by Practice / Rooms / Tournaments)
+//      users/{uid}/notifications/{id}  messages for the user (written by other features)
+//  The results format is a proposal for the team: Practice (Hasan) and Rooms (Jaffar)
+//  save a GameResult when a game ends, and the Profile reads it from here.
+//
+
+import Foundation
+
+// MARK: - Game results
+
+/// One finished quiz game, as shown in Quiz history and Game Review.
+struct GameResult: Codable, Identifiable, Hashable {
+    var id: String = UUID().uuidString
+    var category: String
+    var difficulty: String              // "Easy", "Medium", "Hard"
+    var score: Int                      // correct answers
+    var total: Int                      // number of questions
+    var place: Int?                     // 1 = won; nil for solo practice
+    var playedAt: Date = .now
+    var answers: [AnsweredQuestion] = []
+
+    /// 0...1
+    var accuracy: Double { total > 0 ? Double(score) / Double(total) : 0 }
+    var isWin: Bool { place == 1 }
+
+    /// "Reasoning · Hard"
+    var title: String { "\(category) · \(difficulty)" }
+
+    /// "1st", "2nd", "3rd", "4th"…
+    var placeText: String? {
+        guard let place else { return nil }
+        let suffix: String
+        switch (place % 10, place % 100) {
+        case (1, let t) where t != 11: suffix = "st"
+        case (2, let t) where t != 12: suffix = "nd"
+        case (3, let t) where t != 13: suffix = "rd"
+        default: suffix = "th"
+        }
+        return "\(place)\(suffix)"
+    }
+}
+
+/// One question of a finished game.
+struct AnsweredQuestion: Codable, Hashable, Identifiable {
+    var id: String = UUID().uuidString
+    var question: String
+    var yourAnswer: String
+    var correctAnswer: String
+
+    var isCorrect: Bool { yourAnswer == correctAnswer }
+}
+
+// MARK: - Notifications
+
+struct AppNotification: Codable, Identifiable, Hashable {
+    enum Kind: String, Codable {
+        case quizRejected, quizApproved, badge, friendRequest, tournament, weekly, general
+    }
+
+    var id: String = UUID().uuidString
+    var kind: Kind
+    var title: String
+    var message: String
+    var createdAt: Date = .now
+    var isRead = false
+}
+
+// MARK: - Categories
+
+/// Quiz categories a player can pick as favourites (same names as the Figma).
+/// The Practice feature (Hasan) owns the real category list; keep the names in step with it.
+enum QuizCategory {
+    static let all = ["Reasoning", "Memory", "Language", "General Knowledge", "Bahrain", "Science"]
+}
+
+// MARK: - Preferences (kept on the device, as the brief allows)
+
+enum AppLanguage: String, CaseIterable, Identifiable {
+    case english = "English"
+    case arabic = "Arabic"
+
+    var id: Self { self }
+}
+
+enum AppPreferences {
+    static let languageKey = "appLanguage"
+    static let notificationsKey = "notificationsEnabled"
+}

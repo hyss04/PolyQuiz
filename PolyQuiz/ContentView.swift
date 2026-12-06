@@ -34,7 +34,10 @@ struct ContentView: View {
                     })
 
             case .signedIn(let user):
-                SignedInPlaceholderView(user: user)
+                // A new id for each account, so the next person to log in starts on a fresh
+                // Home tab and never sees the previous user's screens or data.
+                MainTabView()
+                    .id(user.id)
             }
         }
         .environment(session)
@@ -55,33 +58,54 @@ private struct LoadingView: View {
     }
 }
 
-/// TEMPORARY: stands in for the Home screen until it is built.
-private struct SignedInPlaceholderView: View {
-    let user: User
+/// The app after logging in: the five tabs from the Figma.
+/// Home, Practice, Rooms and Ranks are TEMPORARY placeholders until their owners' screens are ready.
+enum AppTab: Hashable {
+    case home, practice, rooms, ranks, profile
+}
+
+private struct MainTabView: View {
+    @State private var selection: AppTab = .home
+
+    var body: some View {
+        TabView(selection: $selection) {
+            Tab("Home", systemImage: "house", value: .home) {
+                ComingSoonView(title: "Home", owner: "Coming in a later sprint")
+            }
+            Tab("Practice", systemImage: "list.bullet.rectangle", value: .practice) {
+                ComingSoonView(title: "Practice", owner: "Hasan — Feature 4")
+            }
+            Tab("Rooms", systemImage: "door.left.hand.open", value: .rooms) {
+                ComingSoonView(title: "Rooms", owner: "Jaffar — Feature 3")
+            }
+            Tab("Ranks", systemImage: "chart.bar", value: .ranks) {
+                ComingSoonView(title: "Ranks", owner: "Hussain — Feature 5")
+            }
+            Tab("Profile", systemImage: "person", value: .profile) {
+                ProfileView(onPlay: { selection = .practice })
+            }
+        }
+        .tint(Theme.navy)
+    }
+}
+
+/// TEMPORARY: placeholder for a tab whose screens another team member is building.
+private struct ComingSoonView: View {
+    let title: String
+    let owner: String
     @Environment(SessionStore.self) private var session
 
     var body: some View {
-        VStack(spacing: 16) {
-            Text(user.initial)
-                .font(.largeTitle.bold())
-                .foregroundStyle(Theme.navy)
-                .frame(width: 80, height: 80)
-                .background(Theme.highlight, in: .circle)
-                .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
-
-            Text("Hi, \(user.name)")
-                .font(.title2.bold())
-            Text("\(user.email) · \(user.userRole.title)")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            Button("Log Out") { session.logOut() }
-                .buttonStyle(SecondaryButtonStyle())
-                .frame(maxWidth: 320)
-                .padding(.top, 12)
+        VStack(spacing: 0) {
+            HeaderBand(title: title)
+            Spacer()
+            StatusMessage(icon: "hammer", iconColor: Theme.ink, fill: Theme.highlight,
+                          title: title == "Home" ? "Hi, \(session.user?.name ?? "there")" : "Coming soon",
+                          message: owner)
+            Spacer()
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.bottom, 24)
+        .frame(maxWidth: .infinity)
         .background(Theme.background)
     }
 }
