@@ -16,6 +16,16 @@ struct ProfileBadge: Identifiable {
     let isEarned: Bool
 
     var id: String { title }
+
+    /// The four milestones (used by the Profile and the public profile).
+    static func milestones(games: Int, wins: Int, perfectGames: Int) -> [ProfileBadge] {
+        [
+            ProfileBadge(title: "First game", icon: "star", isEarned: games > 0),
+            ProfileBadge(title: "First win", icon: "trophy", isEarned: wins > 0),
+            ProfileBadge(title: "Perfect score", icon: "checkmark.seal", isEarned: perfectGames > 0),
+            ProfileBadge(title: "10 games", icon: "flame", isEarned: games >= 10),
+        ]
+    }
 }
 
 /// State of the Profile tab: the player's games and the stats worked out from them (MVVM).
@@ -76,13 +86,9 @@ final class ProfileViewModel {
     var recentResults: [GameResult] { Array(results.prefix(5)) }
 
     var badges: [ProfileBadge] {
-        [
-            ProfileBadge(title: "First game", icon: "star", isEarned: !results.isEmpty),
-            ProfileBadge(title: "First win", icon: "trophy", isEarned: results.contains(where: \.isWin)),
-            ProfileBadge(title: "Perfect score", icon: "checkmark.seal",
-                         isEarned: results.contains { $0.score == $0.total && $0.total > 0 }),
-            ProfileBadge(title: "10 games", icon: "flame", isEarned: results.count >= 10),
-        ]
+        ProfileBadge.milestones(games: results.count,
+                                wins: results.filter(\.isWin).count,
+                                perfectGames: results.filter { $0.score == $0.total && $0.total > 0 }.count)
     }
 
     // MARK: Loading
@@ -109,6 +115,7 @@ final class ProfileViewModel {
             for try await updated in service.resultsUpdates(for: user.id) {
                 results = updated
                 hasLoaded = true
+                await PublicStatsSync.publish(updated, for: user.id)
             }
         } catch {
             banner = Banner(kind: .error, title: "Lost connection to your games",

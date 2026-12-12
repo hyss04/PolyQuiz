@@ -96,6 +96,8 @@ final class SessionStore {
 
     func logOut() {
         try? auth.signOut()
+        WidgetBridge.clear()
+        Task { await ReminderService.shared.removeAll() }
         state = .signedOut
     }
 
@@ -133,6 +135,8 @@ final class SessionStore {
         let firebaseUser = try await reauthenticate(password: password)
         try await ProfileService().deleteAllData(for: firebaseUser.uid)
         try await firebaseUser.delete()
+        WidgetBridge.clear()
+        await ReminderService.shared.removeAll()
         state = .signedOut
     }
 
@@ -178,11 +182,14 @@ final class SessionStore {
     // MARK: - Firestore
 
     private func save(_ user: User) async throws {
-        let data = try Firestore.Encoder().encode(user)
+        var data = try Firestore.Encoder().encode(user)
+        // Merge, so fields other screens keep on this document (publicStats) survive.
+        // A removed photo must still be deleted, since nil values aren't encoded.
+        if user.PFP == nil { data["PFP"] = FieldValue.delete() }
         let document = users.document(user.id)
         // Firestore keeps retrying while it can't reach the server; stop waiting after 10 s.
         try await withTimeout(seconds: 10) {
-            try await document.setData(data)
+            try await document.setData(data, merge: true)
         }
     }
 

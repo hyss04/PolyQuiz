@@ -13,8 +13,22 @@ import Observation
 @Observable
 final class SettingsViewModel {
     var notificationsOn: Bool {
-        didSet { UserDefaults.standard.set(notificationsOn, forKey: AppPreferences.notificationsKey) }
+        didSet {
+            UserDefaults.standard.set(notificationsOn, forKey: AppPreferences.notificationsKey)
+            if notificationsOn != oldValue { Task { await remindersChanged() } }
+        }
     }
+    /// When the daily reminder comes (only the hour and minute are used).
+    var reminderTime: Date {
+        didSet {
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: reminderTime)
+            UserDefaults.standard.set(parts.hour, forKey: ReminderService.hourKey)
+            UserDefaults.standard.set(parts.minute, forKey: ReminderService.minuteKey)
+            if reminderTime != oldValue { Task { await remindersChanged() } }
+        }
+    }
+    /// The player said no to notifications in iOS: show how to turn them on.
+    private(set) var notificationsDenied = false
     var language: AppLanguage {
         didSet { UserDefaults.standard.set(language.rawValue, forKey: AppPreferences.languageKey) }
     }
@@ -44,6 +58,8 @@ final class SettingsViewModel {
     init() {
         let defaults = UserDefaults.standard
         notificationsOn = defaults.object(forKey: AppPreferences.notificationsKey) as? Bool ?? true
+        let time = ReminderService.shared.time
+        reminderTime = Calendar.current.date(bySettingHour: time.hour, minute: time.minute, second: 0, of: .now) ?? .now
         language = defaults.string(forKey: AppPreferences.languageKey)
             .flatMap(AppLanguage.init(rawValue:)) ?? .english
     }
@@ -53,6 +69,25 @@ final class SettingsViewModel {
         let saved = UserDefaults.standard.string(forKey: AppPreferences.languageKey)
             .flatMap(AppLanguage.init(rawValue:)) ?? .english
         if saved != language { language = saved }
+    }
+
+    /// Switch or time changed: ask for permission if needed, then plan the reminders again.
+    func remindersChanged() async {
+        if notificationsOn {
+            let allowed = await ReminderService.shared.requestPermission()
+            notificationsDenied = !allowed
+            if !allowed {
+                banner = Banner(kind: .error, title: "Notifications are off for PolyQuiz",
+                                message: "Turn them on in the iOS Settings app to get the daily reminder.")
+            }
+        } else {
+            notificationsDenied = false
+        }
+        await ReminderService.shared.rescheduleWithLatest()
+    }
+
+    func checkPermission() async {
+        notificationsDenied = notificationsOn ? await ReminderService.shared.isDenied : false
     }
 
     func sendVerification(using session: SessionStore) async {

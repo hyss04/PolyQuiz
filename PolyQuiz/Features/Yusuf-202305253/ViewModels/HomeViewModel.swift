@@ -41,6 +41,11 @@ final class HomeViewModel {
             for try await updated in service.resultsUpdates(for: user.id) {
                 results = updated
                 hasLoaded = true
+                // A game was played (or loaded): plan the daily reminders again.
+                await ReminderService.shared.reschedule(results: updated, favourites: user.favouriteCategories)
+                // Keep the summary other players see on the public profile up to date.
+                await PublicStatsSync.publish(updated, for: user.id)
+                WidgetBridge.update(for: user, results: updated)
             }
         } catch {}
     }

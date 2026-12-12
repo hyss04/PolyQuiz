@@ -22,12 +22,15 @@
   "files": [
     { "kind": "folder", "path": "PolyQuiz", "target-membership": [ "PolyQuiz" ] },
     { "kind": "folder", "path": "PolyQuizTests", "target-membership": [ "PolyQuizTests" ] },
+    { "kind": "folder", "path": "PolyQuizWidget", "target-membership": [ "PolyQuizWidget" ] },
+    { "kind": "folder", "path": "PolyQuizShared", "target-membership": [ "PolyQuiz", "PolyQuizWidget" ] },
     {
       "kind": "group",
       "name": "Products",
       "children": [
         { "path": "<PRODUCTS>/PolyQuiz.app", "id": "D321FBA730B6AFDA00518BF9", "type": "wrapper.application", "index": false },
         { "path": "<PRODUCTS>/PolyQuizTests.xctest", "id": "5A11E57B30B6AFDA00518BF9", "type": "wrapper.cfbundle", "index": false },
+        { "path": "<PRODUCTS>/PolyQuizWidget.appex", "id": "7B22F68C30B6AFDA00518BF9", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "PolyQuiz/copy/Embed Foundation Extensions", "code-sign-on-copy": true } ] },
       ],
     },
   ],
@@ -37,10 +40,18 @@
       "id": "D321FBA630B6AFDA00518BF9",
       "product": "Products/PolyQuiz.app",
       "product-type": "application",
+      "dependencies": [
+        "PolyQuizWidget",
+      ],
       "build-phases": [
         "compile-sources",
         "frameworks",
         "resources",
+        {
+          "kind": "copy",
+          "name": "Embed Foundation Extensions",
+          "bundle-base-path": "plugins-directory",
+        },
       ],
       "package-product-members": [
         {
@@ -68,6 +79,7 @@
       "build-settings": {
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
         "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
+        "CODE_SIGN_ENTITLEMENTS": "PolyQuiz.entitlements",
         "CODE_SIGN_STYLE": "Automatic",
         "CURRENT_PROJECT_VERSION": "1",
         "ENABLE_PREVIEWS": "YES",
@@ -122,6 +134,40 @@
         "SWIFT_VERSION": "5.0",
         "TARGETED_DEVICE_FAMILY": "1,2",
         "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/PolyQuiz.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/PolyQuiz",
+      },
+    }, {
+      "name": "PolyQuizWidget",
+      "id": "7B22F68B30B6AFDA00518BF9",
+      "product": "Products/PolyQuizWidget.appex",
+      "product-type": "app-extension",
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "APPLICATION_EXTENSION_API_ONLY": "YES",
+        "CODE_SIGN_ENTITLEMENTS": "PolyQuizWidget.entitlements",
+        "CODE_SIGN_STYLE": "Automatic",
+        "CURRENT_PROJECT_VERSION": "1",
+        "ENABLE_PREVIEWS": "YES",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "PolyQuizWidget-Info.plist",
+        "INFOPLIST_KEY_CFBundleDisplayName": "PolyQuiz",
+        "LD_RUNPATH_SEARCH_PATHS": [
+          "$(inherited)",
+          "@executable_path/Frameworks",
+          "@executable_path/../../Frameworks",
+        ],
+        "MARKETING_VERSION": "1.0",
+        "PRODUCT_BUNDLE_IDENTIFIER": "Polytechnic.PolyQuiz.Widget",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SKIP_INSTALL": "YES",
+        "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
+        "SWIFT_EMIT_LOC_STRINGS": "YES",
+        "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
+        "SWIFT_VERSION": "5.0",
+        "TARGETED_DEVICE_FAMILY": "1,2",
       },
     },
   ],

@@ -43,6 +43,26 @@ struct ProfileService {
         return loaded
     }
 
+    // MARK: Public profile
+
+    /// The summary other players may see, stored on the player's own users/{uid} document.
+    func savePublicStats(_ stats: PublicStats, for uid: String) async throws {
+        let encoded = try Firestore.Encoder().encode(stats)
+        try await withTimeout(seconds: 10) {
+            try await users.document(uid).setData(["publicStats": encoded], merge: true)
+        }
+    }
+
+    /// Another player's public profile, or nil if there is no such player.
+    func loadPublicPlayer(_ uid: String) async throws -> PublicPlayer? {
+        let document = try await withTimeout(seconds: 10) { try await users.document(uid).getDocument() }
+        guard document.exists else { return nil }
+        let user = try document.data(as: User.self)
+        let stats = (document.get("publicStats") as? [String: Any])
+            .flatMap { try? Firestore.Decoder().decode(PublicStats.self, from: $0) }
+        return PublicPlayer(user: user, stats: stats)
+    }
+
     // MARK: Live updates
 
     /// The user's games, sent again every time one is added or changed in Firestore

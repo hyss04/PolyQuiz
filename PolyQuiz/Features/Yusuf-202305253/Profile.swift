@@ -22,6 +22,7 @@ enum ProfileRoute: Hashable {
     case history
     case review(GameResult)
     case notifications
+    case publicProfile(String)      // user id
 }
 
 // MARK: - Profile
@@ -131,9 +132,14 @@ struct ProfileView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+            NavigationLink(value: ProfileRoute.publicProfile(user.id)) {
+                Label("How others see you", systemImage: "eye")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.navyLink)
+                    .frame(minHeight: 44)
+            }
         }
         .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
     }
 
     /// Three tiles in a row; with very large text sizes they wrap onto more rows.
@@ -240,6 +246,8 @@ struct ProfileView: View {
             GameReviewView(result: result, onPractice: onPlay)
         case .notifications:
             NotificationsView()
+        case .publicProfile(let userID):
+            PublicProfileView(userID: userID)
         }
     }
 }
@@ -571,9 +579,26 @@ struct SettingsView: View {
 
                 Section {
                     Toggle(isOn: $viewModel.notificationsOn) {
-                        Label("Notifications", systemImage: "bell")
+                        Label("Daily reminder", systemImage: "bell")
                     }
                     .tint(Color.navyLink)
+
+                    if viewModel.notificationsOn {
+                        DatePicker(selection: $viewModel.reminderTime, displayedComponents: .hourAndMinute) {
+                            Label("Reminder time", systemImage: "clock")
+                        }
+                        #if DEBUG
+                        Button {
+                            Task {
+                                await ReminderService.shared.sendTest(
+                                    streak: 0, favourites: session.user?.favouriteCategories ?? [])
+                            }
+                        } label: {
+                            Label("Send a test reminder (5 s)", systemImage: "paperplane")
+                        }
+                        .foregroundStyle(Color.navyLink)
+                        #endif
+                    }
 
                     Picker(selection: $viewModel.language) {
                         ForEach(AppLanguage.allCases) { Text($0.rawValue).tag($0) }
@@ -584,7 +609,12 @@ struct SettingsView: View {
                 } header: {
                     Text("Preferences")
                 } footer: {
-                    Text("Saved on this device.")
+                    if viewModel.notificationsDenied {
+                        Text("Notifications are turned off for PolyQuiz in the iOS Settings app.")
+                            .foregroundStyle(Theme.danger)
+                    } else {
+                        Text("A reminder to keep your streak, only on days you haven't played yet. Saved on this device.")
+                    }
                 }
 
                 Section {
@@ -615,7 +645,10 @@ struct SettingsView: View {
         .background(Theme.background)
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { viewModel.refresh() }
-        .task { await session.refreshEmailStatus() }
+        .task {
+            await session.refreshEmailStatus()
+            await viewModel.checkPermission()
+        }
         .sheet(isPresented: $viewModel.isDeleteSheetShown) {
             DeleteAccountSheet(viewModel: viewModel)
         }
@@ -1536,6 +1569,137 @@ private struct MiniStat: View {
         .background(Theme.surface, in: .rect(cornerRadius: Theme.radius))
         .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.ink.opacity(0.25), lineWidth: 1))
         .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Public profile
+
+/// Read-only profile of any player: photo, name, role, favourites, stats and badges.
+/// No email, settings or game details. Teammates can open it from their own screens, e.g.
+/// `NavigationLink { PublicProfileView(userID: player.id) } label: { … }` (Leaderboard, Rooms).
+struct PublicProfileView: View {
+    let userID: String
+
+    @Environment(SessionStore.self) private var session
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var viewModel = PublicProfileViewModel()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HeaderBand(title: "Player", onBack: { dismiss() })
+
+            ScrollView {
+                content
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 24)
+                    .frame(maxWidth: 600)
+                    .frame(maxWidth: .infinity)
+            }
+            .refreshable { await viewModel.load(userID: userID) }
+        }
+        .background(Theme.background)
+        .toolbar(.hidden, for: .navigationBar)
+        .task(id: userID) { await viewModel.load(userID: userID) }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch viewModel.state {
+        case .loading:
+            ProgressView()
+                .frame(maxWidth: .infinity, minHeight: 240)
+        case .notFound:
+            StatusMessage(icon: "person.crop.circle.badge.questionmark", iconColor: Color.navyLink,
+                          fill: Theme.highlight, title: "Player not found",
+                          message: "This account doesn't exist any more.")
+        case .failed:
+            StatusMessage(icon: "wifi.exclamationmark", iconColor: Theme.danger,
+                          fill: Theme.highlight, title: "Couldn't load this player",
+                          message: "Check your connection and pull down to try again.")
+        case .loaded(let player):
+            VStack(alignment: .leading, spacing: 24) {
+                if player.id == session.user?.id {
+                    Label("This is how other players see your profile.", systemImage: "eye")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+                identity(player)
+                stats(player.stats ?? PublicStats())
+                badges(player.stats ?? PublicStats())
+            }
+        }
+    }
+
+    private func identity(_ player: PublicPlayer) -> some View {
+        VStack(spacing: 8) {
+            ProfileAvatar(initial: player.initial, photoURL: player.photoURL, size: 96)
+                .padding(.bottom, 4)
+            Text(player.name)
+                .font(.title2.bold())
+                .foregroundStyle(Theme.ink)
+                .multilineTextAlignment(.center)
+            Text("\(player.role.title) · \(PublicProfileViewModel.memberSinceText(player.memberSince))")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            if !player.favouriteCategories.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(player.favouriteCategories, id: \.self) { category in
+                        Label(category, systemImage: CategoryIcon.name(for: category))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Theme.cyan.opacity(0.35), in: .capsule)
+                            .overlay(Capsule().stroke(Theme.ink.opacity(0.6), lineWidth: 1))
+                    }
+                }
+                .padding(.top, 4)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Favourites: \(player.favouriteCategories.joined(separator: ", "))")
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func stats(_ stats: PublicStats) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle("Stats")
+            if stats.games == 0 {
+                Text("No games played yet.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .pqCard(shadow: false)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 160 : 96),
+                                             spacing: 10)], spacing: 10) {
+                    StatTile(value: "\(stats.games)", label: "Games")
+                    StatTile(value: stats.winRateText, label: "Win rate")
+                    StatTile(value: stats.averageScoreText, label: "Avg score")
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 160 : 72),
+                                             spacing: 8)], spacing: 8) {
+                    MiniStat(icon: "trophy", value: ProfileViewModel.daysText(stats.bestStreak), label: "Best streak")
+                    MiniStat(icon: "questionmark.circle", value: "\(stats.questions)", label: "Questions")
+                    MiniStat(icon: "target", value: stats.accuracyText, label: "Accuracy")
+                    MiniStat(icon: "star", value: stats.mostPlayed ?? "–", label: "Most played")
+                }
+            }
+        }
+    }
+
+    private func badges(_ stats: PublicStats) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle("Badges")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 56, maximum: 72), spacing: 16)],
+                      alignment: .leading, spacing: 16) {
+                ForEach(stats.badges) { BadgeCircle(badge: $0) }
+            }
+        }
     }
 }
 

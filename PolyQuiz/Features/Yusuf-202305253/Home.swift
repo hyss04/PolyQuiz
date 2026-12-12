@@ -46,6 +46,7 @@ struct HomeView: View {
             .toolbar(.hidden, for: .navigationBar)
             // Live: the streak and the red dot update by themselves while Home is open.
             .task(id: session.user?.id) {
+                ReminderService.shared.activate()
                 if let user = session.user {
                     await viewModel.load(for: user)          // adds the demo games if needed
                     await viewModel.watchResults(for: user)
@@ -53,6 +54,15 @@ struct HomeView: View {
             }
             .task(id: session.user?.id) {
                 if let uid = session.user?.id { await viewModel.watchNotifications(for: uid) }
+            }
+            // New favourites change the daily category: update the widget and the reminders.
+            .onChange(of: session.user?.favouriteCategories) {
+                guard let user = session.user, viewModel.hasLoaded else { return }
+                WidgetBridge.update(for: user, results: viewModel.results)
+                Task {
+                    await ReminderService.shared.reschedule(results: viewModel.results,
+                                                            favourites: user.favouriteCategories)
+                }
             }
             .navigationDestination(for: HomeRoute.self) { _ in NotificationsView() }
         }
