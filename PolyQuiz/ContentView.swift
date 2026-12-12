@@ -46,6 +46,7 @@ struct ContentView: View {
 }
 
 /// Shown for a moment while Firebase checks whether someone is already logged in.
+/// Same navy + logo as the launch screen (PolyQuiz-Info.plist), so there is no jump between them.
 private struct LoadingView: View {
     var body: some View {
         Image(.logo)
@@ -53,13 +54,13 @@ private struct LoadingView: View {
             .scaledToFit()
             .frame(width: 96, height: 96)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.background)
+            .background(Theme.navy)
             .accessibilityLabel("PolyQuiz is loading")
     }
 }
 
 /// The app after logging in: the five tabs from the Figma.
-/// Home, Practice, Rooms and Ranks are TEMPORARY placeholders until their owners' screens are ready.
+/// Practice, Rooms and Ranks are TEMPORARY placeholders until their owners' screens are ready.
 enum AppTab: Hashable {
     case home, practice, rooms, ranks, profile
 }
@@ -70,7 +71,7 @@ private struct MainTabView: View {
     var body: some View {
         TabView(selection: $selection) {
             Tab("Home", systemImage: "house", value: .home) {
-                ComingSoonView(title: "Home", owner: "Coming in a later sprint")
+                HomeView(onOpen: { selection = $0 })
             }
             Tab("Practice", systemImage: "list.bullet.rectangle", value: .practice) {
                 ComingSoonView(title: "Practice", owner: "Hasan — Feature 4")

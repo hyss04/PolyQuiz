@@ -30,6 +30,19 @@ struct ProfileService {
         return snapshot.documents.compactMap { try? $0.data(as: GameResult.self) }
     }
 
+    /// The user's games, newest first. In debug builds, demo accounts (@polyquiz.test) get
+    /// sample games the first time, so every screen can be shown in the demo.
+    func loadResults(for user: User) async throws -> [GameResult] {
+        let loaded = try await loadResults(for: user.id)
+        #if DEBUG
+        if loaded.isEmpty, user.email.hasSuffix("@polyquiz.test") {
+            try await addSampleData(for: user.id)
+            return try await loadResults(for: user.id)
+        }
+        #endif
+        return loaded
+    }
+
     /// Other features call this when a game ends.
     func save(_ result: GameResult, for uid: String) async throws {
         let data = try Firestore.Encoder().encode(result)

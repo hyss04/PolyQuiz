@@ -69,15 +69,7 @@ final class ProfileViewModel {
         defer { isLoading = false; hasLoaded = true }
 
         do {
-            var loaded = try await service.loadResults(for: user.id)
-            #if DEBUG
-            // Demo accounts get sample games the first time, so every screen can be shown.
-            if loaded.isEmpty, user.email.hasSuffix("@polyquiz.test") {
-                try await service.addSampleData(for: user.id)
-                loaded = try await service.loadResults(for: user.id)
-            }
-            #endif
-            results = loaded
+            results = try await service.loadResults(for: user)
         } catch {
             banner = Banner(kind: .error, title: "Couldn't load your games",
                             message: "Check your connection and pull down to try again.")
