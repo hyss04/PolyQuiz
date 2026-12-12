@@ -9,9 +9,19 @@ import SwiftUI
 
 struct ContentView: View {
     var body: some View {
-        // Sprint 1: opens the Multiplayer Room feature.
+        // Sprint 2: opens my two features in tabs.
         // The team's real Home / tab bar will replace this later.
-        RoomsFlowView()
+        TabView {
+            Tab("Rooms", systemImage: "person.3.fill") {
+                RoomsFlowView()
+            }
+            Tab("Tournaments", systemImage: "trophy.fill") {
+                TournamentsFlowView(mode: .player)
+            }
+            Tab("My Tournaments", systemImage: "list.bullet.clipboard") {
+                TournamentsFlowView(mode: .host)
+            }
+        }
     }
 }
 

@@ -53,12 +53,17 @@ struct RoomPlayer: Identifiable, Codable, Hashable {
 // MARK: - Helpers & sample data
 
 extension Room {
-    static func makeCode() -> String {
-        String(Int.random(in: 1000...9999))
+    /// Letters and numbers the code can use.
+    /// 0/O and 1/I/L are left out because they look alike.
+    static let codeCharacters = Array("ABCDEFGHJKMNPQRSTUVWXYZ23456789")
+
+    /// Random code with letters and numbers, e.g. "K7Q2".
+    static func makeCode(length: Int = 4) -> String {
+        String((0..<length).map { _ in codeCharacters.randomElement()! })
     }
 
     static let sample = Room(
-        code: "4821",
+        code: "K7Q2",
         hostName: "You",
         category: .general,
         difficulty: .medium,
@@ -81,9 +86,9 @@ extension Room {
         return room
     }
 
-    /// Sample room to join with code 4821 (Noor is the host).
+    /// Sample room to join with code K7Q2 (Noor is the host).
     static let sampleToJoin = Room(
-        code: "4821",
+        code: "K7Q2",
         hostName: "Noor",
         category: .general,
         difficulty: .medium,
@@ -135,7 +140,6 @@ extension ButtonStyle where Self == GameButtonStyle {
 }
 
 extension View {
-    /// Navy top bar with the cyan stripe, like the Figma screens.
     func gameNavBar(_ title: String) -> some View {
         self
             .navigationTitle(title)
@@ -149,7 +153,6 @@ extension View {
             .background(Theme.background.ignoresSafeArea())
     }
 
-    /// Removes the default List row look so our cards show.
     func gameListRow(top: CGFloat = 5) -> some View {
         self
             .listRowInsets(EdgeInsets(top: top, leading: 16, bottom: 5, trailing: 16))
@@ -453,7 +456,7 @@ struct JoinRoomView: View {
             VStack(spacing: 20) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Enter room code").font(.headline)
-                    Text("Ask the host for the 4-digit code")
+                    Text("Ask the host for the 4-character code (letters and numbers)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -494,20 +497,24 @@ struct JoinRoomView: View {
     private var codeBoxes: some View {
         ZStack {
             TextField("Room code", text: $code)
-                .keyboardType(.numberPad)
-                .textContentType(.oneTimeCode)
+                .keyboardType(.asciiCapable)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
                 .focused($codeFocused)
                 .opacity(0.01)
                 .accessibilityLabel("Room code")
                 .onChange(of: code) { _, newValue in
-                    let digits = String(newValue.filter(\.isNumber).prefix(4))
-                    if digits != newValue { code = digits }
+                    // keep only letters and numbers, in capitals, max 4
+                    let cleaned = String(newValue.uppercased()
+                        .filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+                        .prefix(4))
+                    if cleaned != newValue { code = cleaned }
                     showError = false
                 }
 
             HStack(spacing: 12) {
                 ForEach(0..<4, id: \.self) { index in
-                    digitBox(at: index)
+                    codeBox(at: index)
                 }
             }
             .accessibilityHidden(true)
@@ -516,13 +523,13 @@ struct JoinRoomView: View {
         .onTapGesture { codeFocused = true }
     }
 
-    private func digitBox(at index: Int) -> some View {
-        let digits = Array(code)
-        let digit = index < digits.count ? String(digits[index]) : ""
-        let isNext = codeFocused && index == digits.count
+    private func codeBox(at index: Int) -> some View {
+        let characters = Array(code)
+        let character = index < characters.count ? String(characters[index]) : ""
+        let isNext = codeFocused && index == characters.count
         let color = showError ? Theme.danger : Theme.ink
 
-        return Text(digit.isEmpty && isNext ? "_" : digit)
+        return Text(character.isEmpty && isNext ? "_" : character)
             .font(.title.bold().monospacedDigit())
             .foregroundStyle(color)
             .frame(maxWidth: .infinity, minHeight: 56)
@@ -1373,6 +1380,8 @@ struct FinalResultsView: View {
     var myName: String = "You"
     var onPlayAgain: () -> Void = {}
     var onHome: () -> Void = {}
+    var playAgainTitle = "Play Again"       // tournaments use other titles
+    var homeTitle = "Back to Home"
 
     @State private var appeared = false
     @State private var showRules = false
@@ -1499,9 +1508,9 @@ struct FinalResultsView: View {
 
     private var bottomButtons: some View {
         VStack(spacing: 10) {
-            Button("Play Again", action: onPlayAgain)
+            Button(playAgainTitle, action: onPlayAgain)
                 .buttonStyle(.gamePrimary)
-            Button("Back to Home", action: onHome)
+            Button(homeTitle, action: onHome)
                 .buttonStyle(.gameSecondary)
         }
         .padding()
@@ -1550,6 +1559,10 @@ struct GameFlowView: View {
     let myName: String
     var onPlayAgain: () -> Void
     var onHome: () -> Void
+    var playAgainTitle = "Play Again"
+    var homeTitle = "Back to Home"
+    /// Called once with the final scores (tournaments save the round result).
+    var onFinished: ([RoomPlayer]) -> Void = { _ in }
 
     @State private var game: GameViewModel
     @State private var players: [RoomPlayer]
@@ -1559,11 +1572,17 @@ struct GameFlowView: View {
 
     init(room: Room,
          myName: String,
+         playAgainTitle: String = "Play Again",
+         homeTitle: String = "Back to Home",
          onPlayAgain: @escaping () -> Void = {},
-         onHome: @escaping () -> Void = {}) {
+         onHome: @escaping () -> Void = {},
+         onFinished: @escaping ([RoomPlayer]) -> Void = { _ in }) {
         self.myName = myName
+        self.playAgainTitle = playAgainTitle
+        self.homeTitle = homeTitle
         self.onPlayAgain = onPlayAgain
         self.onHome = onHome
+        self.onFinished = onFinished
         let questions = Array(GameQuestion.samples.prefix(room.questionCount))
         _game = State(initialValue: GameViewModel(questions: questions,
                                                   playerCount: room.players.count))
@@ -1590,7 +1609,9 @@ struct GameFlowView: View {
             FinalResultsView(players: players,
                              myName: myName,
                              onPlayAgain: onPlayAgain,
-                             onHome: onHome)
+                             onHome: onHome,
+                             playAgainTitle: playAgainTitle,
+                             homeTitle: homeTitle)
         }
     }
 
@@ -1615,6 +1636,7 @@ struct GameFlowView: View {
     private func next() {
         if game.isLastQuestion {
             stage = .final
+            onFinished(players)
         } else {
             game.nextQuestion()
             stage = .question
