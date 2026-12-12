@@ -35,7 +35,8 @@ final class ProgressViewModel {
     }
 
     var period: Period = .week
-    let results: [GameResult]
+    /// Updated by the screen when new games arrive (live).
+    var results: [GameResult]
     private let calendar = Calendar.current
 
     init(results: [GameResult]) {
@@ -57,9 +58,12 @@ final class ProgressViewModel {
         }
     }
 
+    /// Average accuracy in the period (0…1), nil when there were no games.
+    var averageAccuracy: Double? { Self.average(resultsInPeriod) }
+
     /// Average accuracy in the period, e.g. "78% avg".
     var averageText: String {
-        guard let average = Self.average(resultsInPeriod) else { return "No games" }
+        guard let average = averageAccuracy else { return "No games" }
         return average.formatted(.percent.precision(.fractionLength(0))) + " avg"
     }
 

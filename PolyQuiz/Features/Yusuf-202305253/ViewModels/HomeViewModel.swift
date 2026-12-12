@@ -35,6 +35,25 @@ final class HomeViewModel {
         hasLoaded = true
     }
 
+    /// Live games (for the streak) while Home is open.
+    func watchResults(for user: User) async {
+        do {
+            for try await updated in service.resultsUpdates(for: user.id) {
+                results = updated
+                hasLoaded = true
+            }
+        } catch {}
+    }
+
+    /// Live unread count for the red dot on the bell.
+    func watchNotifications(for uid: String) async {
+        do {
+            for try await updated in service.notificationsUpdates(for: uid) {
+                unreadCount = updated.filter { !$0.isRead }.count
+            }
+        } catch {}
+    }
+
     // MARK: Greeting
 
     /// "Hi, Yusuf" — the first word of the name.
@@ -87,6 +106,24 @@ enum Streak {
             day = calendar.date(byAdding: .day, value: -1, to: day)!
         }
         return count
+    }
+
+    /// The longest run of days in a row the player has ever played.
+    static func best(playedOn dates: [Date], calendar: Calendar = .current) -> Int {
+        let days = Set(dates.map { calendar.startOfDay(for: $0) }).sorted()
+        var best = 0
+        var run = 0
+        var previous: Date?
+        for day in days {
+            if let previous, calendar.date(byAdding: .day, value: 1, to: previous) == day {
+                run += 1
+            } else {
+                run = 1
+            }
+            best = max(best, run)
+            previous = day
+        }
+        return best
     }
 }
 

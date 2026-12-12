@@ -27,6 +27,20 @@ final class SettingsViewModel {
     var deleteError: String?
     var isDeleting = false
 
+    // Email verification
+    var isSendingVerification = false
+
+    // Change email sheet
+    var isChangeEmailShown = false
+    var newEmail = "" { didSet { if newEmail != oldValue { newEmailError = nil } } }
+    var emailPassword = "" { didSet { if emailPassword != oldValue { emailPasswordError = nil } } }
+    var isEmailPasswordVisible = false
+    var newEmailError: String?
+    var emailPasswordError: String?
+    var isChangingEmail = false
+    /// Set when the link was sent; the sheet then shows "Check your inbox".
+    private(set) var emailLinkSentTo: String?
+
     init() {
         let defaults = UserDefaults.standard
         notificationsOn = defaults.object(forKey: AppPreferences.notificationsKey) as? Bool ?? true
@@ -39,6 +53,54 @@ final class SettingsViewModel {
         let saved = UserDefaults.standard.string(forKey: AppPreferences.languageKey)
             .flatMap(AppLanguage.init(rawValue:)) ?? .english
         if saved != language { language = saved }
+    }
+
+    func sendVerification(using session: SessionStore) async {
+        guard !isSendingVerification else { return }
+        isSendingVerification = true
+        defer { isSendingVerification = false }
+        do {
+            try await session.sendVerificationEmail()
+            banner = Banner(kind: .success, title: "Link sent",
+                            message: "Open the email we sent you, then come back here.")
+        } catch {
+            banner = Banner(kind: .error, title: "Couldn't send the link", message: AuthProblem(error).message)
+        }
+    }
+
+    func askToChangeEmail() {
+        newEmail = ""
+        emailPassword = ""
+        newEmailError = nil
+        emailPasswordError = nil
+        emailLinkSentTo = nil
+        isChangeEmailShown = true
+    }
+
+    /// Checks the form, then asks Firebase to email a confirmation link to the new address.
+    func changeEmail(using session: SessionStore) async {
+        guard !isChangingEmail else { return }
+        let email = newEmail.trimmingCharacters(in: .whitespaces)
+        newEmailError = AuthValidation.emailError(for: email)
+        if newEmailError == nil, email.lowercased() == session.user?.email.lowercased() {
+            newEmailError = "That's already your email"
+        }
+        emailPasswordError = emailPassword.isEmpty ? "Enter your password to confirm" : nil
+        guard newEmailError == nil, emailPasswordError == nil else { return }
+
+        isChangingEmail = true
+        defer { isChangingEmail = false }
+        do {
+            try await session.changeEmail(to: email, password: emailPassword)
+            emailLinkSentTo = email
+        } catch {
+            let problem = AuthProblem(error)
+            if problem.isWrongCredentials {
+                emailPasswordError = "Incorrect password"
+            } else {
+                newEmailError = problem.message
+            }
+        }
     }
 
     func askToDelete() {

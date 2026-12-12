@@ -75,6 +75,10 @@ final class SessionStore {
             try? await result.user.delete()
             throw error
         }
+        // Ask the user to confirm their email (not for the made-up demo addresses).
+        if !Self.isDemoEmail(email) {
+            try? await result.user.sendEmailVerification()
+        }
         state = .signedIn(newUser)
     }
 
@@ -132,6 +136,36 @@ final class SessionStore {
         state = .signedOut
     }
 
+    // MARK: - Email (verification and change)
+
+    /// Whether the logged-in user has clicked the link in the verification email.
+    private(set) var isEmailVerified = false
+
+    /// Demo accounts use made-up @polyquiz.test addresses that can't receive email.
+    static func isDemoEmail(_ email: String) -> Bool {
+        email.lowercased().hasSuffix("@polyquiz.test")
+    }
+
+    /// Asks Firebase again (the user may have just clicked the link in another app).
+    func refreshEmailStatus() async {
+        guard let firebaseUser = auth.currentUser else { return }
+        try? await firebaseUser.reload()
+        isEmailVerified = auth.currentUser?.isEmailVerified ?? false
+    }
+
+    func sendVerificationEmail() async throws {
+        guard let firebaseUser = auth.currentUser else { return }
+        try await firebaseUser.sendEmailVerification()
+    }
+
+    /// Sends a link to the new address. The email only changes after the user clicks it
+    /// (Firebase then asks them to log in again); `loadProfile` copies the new address
+    /// into Firestore the next time they log in.
+    func changeEmail(to newEmail: String, password: String) async throws {
+        let firebaseUser = try await reauthenticate(password: password)
+        try await firebaseUser.sendEmailVerification(beforeUpdatingEmail: newEmail)
+    }
+
     private func reauthenticate(password: String) async throws -> FirebaseAuth.User {
         guard let firebaseUser = auth.currentUser, let email = firebaseUser.email else {
             throw NSError(domain: AuthErrorDomain, code: AuthErrorCode.userNotFound.rawValue)
@@ -159,7 +193,14 @@ final class SessionStore {
             try await users.document(firebaseUser.uid).getDocument()
         }
         if document.exists {
-            return try document.data(as: User.self)
+            var user = try document.data(as: User.self)
+            // The email was changed through the verification link: keep Firestore in step.
+            if let authEmail = firebaseUser.email, authEmail != user.email {
+                user.email = authEmail
+                try? await save(user)
+            }
+            isEmailVerified = firebaseUser.isEmailVerified
+            return user
         }
         let email = firebaseUser.email ?? ""
         let user = User(id: firebaseUser.uid,

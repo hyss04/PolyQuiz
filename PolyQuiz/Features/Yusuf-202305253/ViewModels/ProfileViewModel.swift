@@ -47,6 +47,31 @@ final class ProfileViewModel {
         return average.formatted(.number.precision(.fractionLength(1)))
     }
 
+    // MARK: More stats
+
+    var currentStreak: Int { Streak.days(playedOn: results.map(\.playedAt)) }
+    var bestStreak: Int { Streak.best(playedOn: results.map(\.playedAt)) }
+
+    /// Every question answered in every game.
+    var questionsAnswered: Int { results.map(\.total).reduce(0, +) }
+
+    /// Correct answers ÷ all questions, e.g. "69%", or "–".
+    var accuracyText: String {
+        guard questionsAnswered > 0 else { return "–" }
+        let correct = results.map(\.score).reduce(0, +)
+        return (Double(correct) / Double(questionsAnswered)).formatted(.percent.precision(.fractionLength(0)))
+    }
+
+    /// The category played most often.
+    var mostPlayedCategory: String? {
+        let counts = Dictionary(grouping: results, by: \.category).mapValues(\.count)
+        return results.map(\.category).max { (counts[$0] ?? 0) < (counts[$1] ?? 0) }
+    }
+
+    static func daysText(_ days: Int) -> String {
+        days == 1 ? "1 day" : "\(days) days"
+    }
+
     /// The newest games for the Quiz history list.
     var recentResults: [GameResult] { Array(results.prefix(5)) }
 
@@ -73,6 +98,21 @@ final class ProfileViewModel {
         } catch {
             banner = Banner(kind: .error, title: "Couldn't load your games",
                             message: "Check your connection and pull down to try again.")
+        }
+    }
+
+    /// Keeps the games up to date while the Profile is open: adds the demo games if needed,
+    /// then follows Firestore live, so a game saved anywhere appears straight away.
+    func watch(for user: User) async {
+        await load(for: user)
+        do {
+            for try await updated in service.resultsUpdates(for: user.id) {
+                results = updated
+                hasLoaded = true
+            }
+        } catch {
+            banner = Banner(kind: .error, title: "Lost connection to your games",
+                            message: "Pull down to try again.")
         }
     }
 

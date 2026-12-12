@@ -43,6 +43,40 @@ struct ProfileService {
         return loaded
     }
 
+    // MARK: Live updates
+
+    /// The user's games, sent again every time one is added or changed in Firestore
+    /// (for example when a Practice or Room game ends). The Firestore listener is removed
+    /// as soon as the screen stops listening (the `for await` loop's task is cancelled).
+    func resultsUpdates(for uid: String) -> AsyncThrowingStream<[GameResult], Error> {
+        let query = results(uid).order(by: "playedAt", descending: true)
+        return AsyncThrowingStream { continuation in
+            let listener = query.addSnapshotListener { snapshot, error in
+                if let error {
+                    continuation.finish(throwing: error)
+                } else if let snapshot {
+                    continuation.yield(snapshot.documents.compactMap { try? $0.data(as: GameResult.self) })
+                }
+            }
+            continuation.onTermination = { _ in listener.remove() }
+        }
+    }
+
+    /// The user's notifications, live (newest first).
+    func notificationsUpdates(for uid: String) -> AsyncThrowingStream<[AppNotification], Error> {
+        let query = notifications(uid).order(by: "createdAt", descending: true)
+        return AsyncThrowingStream { continuation in
+            let listener = query.addSnapshotListener { snapshot, error in
+                if let error {
+                    continuation.finish(throwing: error)
+                } else if let snapshot {
+                    continuation.yield(snapshot.documents.compactMap { try? $0.data(as: AppNotification.self) })
+                }
+            }
+            continuation.onTermination = { _ in listener.remove() }
+        }
+    }
+
     /// Other features call this when a game ends.
     func save(_ result: GameResult, for uid: String) async throws {
         let data = try Firestore.Encoder().encode(result)
@@ -62,6 +96,21 @@ struct ProfileService {
     func markRead(_ notificationID: String, for uid: String) async throws {
         let document = notifications(uid).document(notificationID)
         try await withTimeout(seconds: 10) { try await document.updateData(["isRead": true]) }
+    }
+
+    func deleteNotification(_ notificationID: String, for uid: String) async throws {
+        let document = notifications(uid).document(notificationID)
+        try await withTimeout(seconds: 10) { try await document.delete() }
+    }
+
+    /// Marks every unread notification as read in one batch.
+    func markAllRead(_ notificationIDs: [String], for uid: String) async throws {
+        guard !notificationIDs.isEmpty else { return }
+        let batch = Firestore.firestore().batch()
+        for id in notificationIDs {
+            batch.updateData(["isRead": true], forDocument: notifications(uid).document(id))
+        }
+        try await withTimeout(seconds: 10) { try await batch.commit() }
     }
 
     // MARK: Delete account

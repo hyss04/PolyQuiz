@@ -38,13 +38,43 @@ final class EditProfileViewModel {
 
     private let uploader: PhotoUploading
 
+    // What the form started with, to know if anything changed.
+    private let originalName: String
+    private let originalFavourites: Set<String>
+    private let originalLanguage: AppLanguage
+
+    /// Shows "Discard changes?" when leaving without saving.
+    var isDiscardDialogShown = false
+
     init(user: User, uploader: PhotoUploading = CloudinaryUploader()) {
         username = user.name
         favourites = Set(user.favouriteCategories)
         let saved = UserDefaults.standard.string(forKey: AppPreferences.languageKey)
-        language = saved.flatMap(AppLanguage.init(rawValue:)) ?? .english
+        let startLanguage = saved.flatMap(AppLanguage.init(rawValue:)) ?? .english
+        language = startLanguage
         savedPhotoURL = user.PFP
+        originalName = user.name
+        originalFavourites = Set(user.favouriteCategories)
+        originalLanguage = startLanguage
         self.uploader = uploader
+    }
+
+    var hasChanges: Bool {
+        username.trimmingCharacters(in: .whitespaces) != originalName
+            || favourites != originalFavourites
+            || language != originalLanguage
+            || newPhoto != nil
+            || isPhotoRemoved
+    }
+
+    /// Back / Cancel: leave straight away, or ask first if something was changed.
+    /// Returns true when the screen can close now.
+    func requestLeave() -> Bool {
+        if hasChanges {
+            isDiscardDialogShown = true
+            return false
+        }
+        return true
     }
 
     /// What the avatar on this screen should show right now.

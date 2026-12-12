@@ -44,10 +44,15 @@ struct HomeView: View {
             }
             .background(Theme.background)
             .toolbar(.hidden, for: .navigationBar)
-            .task(id: session.user?.id) { await reload() }
-            // Coming back from Notifications: refresh the red dot.
-            .onChange(of: path) { _, newPath in
-                if newPath.isEmpty { Task { await reload() } }
+            // Live: the streak and the red dot update by themselves while Home is open.
+            .task(id: session.user?.id) {
+                if let user = session.user {
+                    await viewModel.load(for: user)          // adds the demo games if needed
+                    await viewModel.watchResults(for: user)
+                }
+            }
+            .task(id: session.user?.id) {
+                if let uid = session.user?.id { await viewModel.watchNotifications(for: uid) }
             }
             .navigationDestination(for: HomeRoute.self) { _ in NotificationsView() }
         }

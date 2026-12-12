@@ -9,6 +9,7 @@
 //  State and logic live in ViewModels/.
 //
 
+import Charts
 import PhotosUI
 import SwiftUI
 
@@ -18,6 +19,7 @@ enum ProfileRoute: Hashable {
     case settings
     case changePassword
     case progress
+    case history
     case review(GameResult)
     case notifications
 }
@@ -57,8 +59,9 @@ struct ProfileView: View {
             }
             .background(Theme.background)
             .toolbar(.hidden, for: .navigationBar)
+            // Live: stays connected to Firestore while the Profile tab exists.
             .task(id: session.user?.id) {
-                if let user = session.user { await profile.load(for: user) }
+                if let user = session.user { await profile.watch(for: user) }
             }
             .navigationDestination(for: ProfileRoute.self, destination: destination)
         }
@@ -134,15 +137,45 @@ struct ProfileView: View {
     }
 
     /// Three tiles in a row; with very large text sizes they wrap onto more rows.
+    /// The three Figma stats, then a row of extra ones (streaks, questions, accuracy) and Share.
     private var stats: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 160 : 96),
-                                     spacing: 10)],
-                  spacing: 10) {
-            StatTile(value: "\(profile.gamesPlayed)", label: "Games")
-            StatTile(value: profile.winRateText, label: "Win rate")
-            StatTile(value: profile.averageScoreText, label: "Avg score")
+        VStack(alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 160 : 96),
+                                         spacing: 10)],
+                      spacing: 10) {
+                StatTile(value: "\(profile.gamesPlayed)", label: "Games")
+                StatTile(value: profile.winRateText, label: "Win rate")
+                StatTile(value: profile.averageScoreText, label: "Avg score")
+            }
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 160 : 72),
+                                         spacing: 8)],
+                      spacing: 8) {
+                MiniStat(icon: "flame", value: ProfileViewModel.daysText(profile.currentStreak), label: "Streak")
+                MiniStat(icon: "trophy", value: ProfileViewModel.daysText(profile.bestStreak), label: "Best streak")
+                MiniStat(icon: "questionmark.circle", value: "\(profile.questionsAnswered)", label: "Questions")
+                MiniStat(icon: "target", value: profile.accuracyText, label: "Accuracy")
+            }
+
+            if let user = session.user, profile.gamesPlayed > 0 {
+                ShareLink(item: ShareableProgress(card: progressCard(for: user)),
+                          preview: SharePreview("My PolyQuiz progress", image: Image(.logo))) {
+                    Label("Share my progress", systemImage: "square.and.arrow.up")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.navyLink)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+            }
         }
         .redacted(reason: profile.hasLoaded ? [] : .placeholder)
+    }
+
+    private func progressCard(for user: User) -> ProgressCardData {
+        ProgressCardData(name: user.name, initial: user.initial,
+                         games: "\(profile.gamesPlayed)", winRate: profile.winRateText,
+                         average: profile.averageScoreText,
+                         streak: ProfileViewModel.daysText(profile.bestStreak),
+                         mostPlayed: profile.mostPlayedCategory ?? "–")
     }
 
     private var badges: some View {
@@ -177,6 +210,13 @@ struct ProfileView: View {
                         .buttonStyle(.plain)
                     }
                 }
+
+                NavigationLink(value: ProfileRoute.history) {
+                    Label("See all \(profile.gamesPlayed) games", systemImage: "list.bullet")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.navyLink)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
             }
         }
     }
@@ -194,6 +234,8 @@ struct ProfileView: View {
             ChangePasswordView { settings.banner = .passwordChanged }
         case .progress:
             MyProgressView(results: profile.results, onPractice: onPlay)
+        case .history:
+            HistoryView(profile: profile, onPractice: onPlay)
         case .review(let result):
             GameReviewView(result: result, onPractice: onPlay)
         case .notifications:
@@ -251,7 +293,7 @@ struct EditProfileView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HeaderBand(title: "Edit Profile", onBack: { dismiss() })
+            HeaderBand(title: "Edit Profile", onBack: leave)
 
             Form {
                 photoSection
@@ -309,7 +351,7 @@ struct EditProfileView: View {
                         .buttonStyle(PrimaryButtonStyle())
                         .disabled(viewModel.isSaving || viewModel.isLoadingPhoto)
 
-                        Button("Cancel") { dismiss() }
+                        Button("Cancel", action: leave)
                             .buttonStyle(SecondaryButtonStyle())
                     }
                     .listRowBackground(Color.clear)
@@ -330,6 +372,18 @@ struct EditProfileView: View {
                           onUse: viewModel.useCroppedPhoto,
                           onCancel: { viewModel.cropping = nil })
         }
+        .confirmationDialog("Discard your changes?", isPresented: $viewModel.isDiscardDialogShown,
+                            titleVisibility: .visible) {
+            Button("Discard changes", role: .destructive) { dismiss() }
+            Button("Keep editing", role: .cancel) {}
+        } message: {
+            Text("Your new name, categories, language or photo haven't been saved.")
+        }
+    }
+
+    private func leave() {
+        isUsernameFocused = false
+        if viewModel.requestLeave() { dismiss() }
     }
 
     /// Avatar with "Choose photo" (opens the photo library) and "Remove photo".
@@ -507,6 +561,11 @@ struct SettingsView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
+                    if let email = session.user?.email, !SessionStore.isDemoEmail(email) {
+                        emailStatusRow
+                    }
+                    Button("Change email") { viewModel.askToChangeEmail() }
+                        .foregroundStyle(Theme.ink)
                     NavigationLink("Change password", value: ProfileRoute.changePassword)
                 }
 
@@ -556,13 +615,97 @@ struct SettingsView: View {
         .background(Theme.background)
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { viewModel.refresh() }
+        .task { await session.refreshEmailStatus() }
         .sheet(isPresented: $viewModel.isDeleteSheetShown) {
             DeleteAccountSheet(viewModel: viewModel)
+        }
+        .sheet(isPresented: $viewModel.isChangeEmailShown) {
+            ChangeEmailSheet(viewModel: viewModel)
+        }
+    }
+
+    /// "Verified", or "Not verified" with a button that sends the link again.
+    @ViewBuilder
+    private var emailStatusRow: some View {
+        if session.isEmailVerified {
+            Label("Email verified", systemImage: "checkmark.seal.fill")
+                .foregroundStyle(Theme.success)
+        } else {
+            HStack {
+                Label("Not verified yet", systemImage: "exclamationmark.circle")
+                    .foregroundStyle(Theme.warning)
+                Spacer()
+                Button {
+                    Task { await viewModel.sendVerification(using: session) }
+                } label: {
+                    if viewModel.isSendingVerification { ProgressView() } else { Text("Send link") }
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Color.navyLink)
+                .disabled(viewModel.isSendingVerification)
+            }
         }
     }
 
     private var appVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+    }
+}
+
+/// New email + password; Firebase emails a link to the new address, and the email only
+/// changes after the user taps it (so a typo can't lock them out).
+private struct ChangeEmailSheet: View {
+    @Bindable var viewModel: SettingsViewModel
+    @Environment(SessionStore.self) private var session
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let sentTo = viewModel.emailLinkSentTo {
+                StatusMessage(icon: "envelope.badge", iconColor: Theme.ink, fill: Theme.highlight,
+                              title: "Check your new inbox",
+                              message: "We sent a link to \(sentTo). Your email changes after you tap it, then log in again with the new address.")
+                Button("Done") { viewModel.isChangeEmailShown = false }
+                    .buttonStyle(PrimaryButtonStyle())
+            } else {
+                Text("Change email")
+                    .font(.title3.bold())
+                    .foregroundStyle(Theme.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Text("We'll send a link to the new address to confirm it's yours.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                LabeledField("New email", error: viewModel.newEmailError) {
+                    EmailField(text: $viewModel.newEmail)
+                }
+                LabeledField("Your password", error: viewModel.emailPasswordError) {
+                    PasswordField(placeholder: "Password",
+                                  text: $viewModel.emailPassword,
+                                  isVisible: $viewModel.isEmailPasswordVisible)
+                }
+
+                VStack(spacing: 14) {
+                    Button {
+                        Task { await viewModel.changeEmail(using: session) }
+                    } label: {
+                        LoadingLabel(title: "Send confirmation link", isLoading: viewModel.isChangingEmail)
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(viewModel.isChangingEmail)
+
+                    Button("Cancel") { viewModel.isChangeEmailShown = false }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
+                .padding(.top, 4)
+            }
+        }
+        .padding(24)
+        .padding(.top, 12)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(viewModel.isChangingEmail)
     }
 }
 
@@ -682,15 +825,159 @@ struct ChangePasswordView: View {
     }
 }
 
+// MARK: - All games
+
+/// Every past game (design document Feature 2, step 4): a `List` grouped by month, with
+/// filters (outcome, category) and a search box. Tapping a game opens Game Review.
+struct HistoryView: View {
+    let profile: ProfileViewModel
+    var onPractice: () -> Void = {}
+    @State private var viewModel = HistoryViewModel()
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let sections = viewModel.sections(profile.results)
+        let shown = sections.reduce(0) { $0 + $1.results.count }
+
+        VStack(spacing: 0) {
+            HeaderBand(title: "All Games", onBack: { dismiss() })
+
+            List {
+                VStack(alignment: .leading, spacing: 10) {
+                    filters
+                    Text(viewModel.isFiltering
+                         ? "\(shown) of \(profile.results.count) games"
+                         : "\(profile.results.count) games")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 4, trailing: 20))
+
+                if profile.results.isEmpty {
+                    EmptyHistoryCard(onPlay: onPractice)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if sections.isEmpty {
+                    noMatches
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+
+                ForEach(sections) { section in
+                    Section {
+                        ForEach(section.results) { result in
+                            HistoryRow(result: result)
+                                .overlay {
+                                    // A hidden link, so the row keeps its card look (no List chevron).
+                                    NavigationLink(value: ProfileRoute.review(result)) { EmptyView() }
+                                        .opacity(0)
+                                }
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                        }
+                    } header: {
+                        Text(section.title)
+                            .font(.headline)
+                            .foregroundStyle(Theme.ink)
+                            .textCase(nil)
+                            .padding(.horizontal, 4)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .frame(maxWidth: 680)
+            .frame(maxWidth: .infinity)
+            .animation(.snappy, value: shown)
+        }
+        .background(Theme.background)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var filters: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("Search category or question", text: $viewModel.searchText)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                if !viewModel.searchText.isEmpty {
+                    Button { viewModel.searchText = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 46)
+            .background(Theme.surface, in: .rect(cornerRadius: Theme.radius))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.ink, lineWidth: Theme.border))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(HistoryViewModel.Outcome.allCases) { outcome in
+                        ChipButton(title: outcome.rawValue, isSelected: viewModel.outcome == outcome) {
+                            viewModel.outcome = outcome
+                        }
+                    }
+                    Menu {
+                        Picker("Category", selection: $viewModel.category) {
+                            Text("All categories").tag(String?.none)
+                            ForEach(QuizCategory.all, id: \.self) { Text($0).tag(String?.some($0)) }
+                        }
+                    } label: {
+                        Label(viewModel.category ?? "Category", systemImage: "line.3.horizontal.decrease")
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 34)
+                            .foregroundStyle(viewModel.category == nil ? Theme.ink : Color(.systemBackground))
+                            .background(viewModel.category == nil ? Theme.surface : Theme.ink, in: .capsule)
+                            .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+                    }
+                    .accessibilityLabel("Category filter")
+                    .accessibilityValue(viewModel.category ?? "All categories")
+                }
+                .padding(2)
+            }
+        }
+    }
+
+    private var noMatches: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.title2)
+                .foregroundStyle(.secondary)
+            Text("No games match")
+                .font(.headline)
+                .foregroundStyle(Theme.ink)
+            Button("Clear filters") { viewModel.clearFilters() }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.navyLink)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 32)
+    }
+}
+
 // MARK: - My Progress
 
 /// Figma 27:232 — accuracy chart for a week, month or all time, and scores by category.
 struct MyProgressView: View {
+    /// The Profile's live games; the chart follows them when they change.
+    let results: [GameResult]
     var onPractice: () -> Void = {}
     @State private var viewModel: ProgressViewModel
     @Environment(\.dismiss) private var dismiss
 
     init(results: [GameResult], onPractice: @escaping () -> Void = {}) {
+        self.results = results
         _viewModel = State(initialValue: ProgressViewModel(results: results))
         self.onPractice = onPractice
     }
@@ -712,9 +999,9 @@ struct MyProgressView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     } else {
-                        VStack(spacing: 18) {
-                            ForEach(viewModel.categoryScores) { CategoryBar(score: $0) }
-                        }
+                        CategoryChart(scores: viewModel.categoryScores)
+                            .padding(16)
+                            .pqCard(shadow: false)
                     }
 
                     if let strongest = viewModel.strongest {
@@ -742,97 +1029,128 @@ struct MyProgressView: View {
         }
         .background(Theme.background)
         .toolbar(.hidden, for: .navigationBar)
+        .onChange(of: results) { _, newResults in viewModel.results = newResults }
     }
 
     private var accuracyCard: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("Accuracy")
+            HStack(alignment: .firstTextBaseline) {
+                Text(selectedBar.map { "\($0.label) accuracy" } ?? "Accuracy")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(viewModel.averageText)
+                Text(selectedBar.map(Self.valueText) ?? viewModel.averageText)
                     .font(.title3.bold())
+                    .contentTransition(.numericText())
             }
             .foregroundStyle(Theme.ink)
 
-            AccuracyChart(bars: viewModel.bars)
-                .frame(height: 120)
+            AccuracyChart(bars: viewModel.bars, average: viewModel.averageAccuracy, selectedID: $selectedID)
+                .frame(height: 160)
+
+            Text("Touch and hold a bar to see its value. Dashed line = average.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .padding(16)
         .pqCard(shadow: false)
+        .onChange(of: viewModel.period) { selectedID = nil }
+    }
+
+    @State private var selectedID: String?
+
+    private var selectedBar: ProgressViewModel.Bar? {
+        selectedID.flatMap { id in viewModel.bars.first { "\($0.id)" == id } }
+    }
+
+    private nonisolated static func valueText(_ bar: ProgressViewModel.Bar) -> String {
+        bar.accuracy.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "No games"
     }
 }
 
-/// Simple bar chart drawn with shapes, so it matches the Figma's outlined bars.
+/// Accuracy for each day / week / month, drawn with Swift Charts.
+/// Bars are keyed by their position (labels like "T" or "S" repeat in a week).
 private struct AccuracyChart: View {
     let bars: [ProgressViewModel.Bar]
+    let average: Double?
+    @Binding var selectedID: String?
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 12) {
+        Chart {
             ForEach(bars) { bar in
-                VStack(spacing: 6) {
-                    GeometryReader { proxy in
-                        let height = proxy.size.height * max(bar.accuracy ?? 0, 0.04)
-                        VStack {
-                            Spacer(minLength: 0)
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(bar.isCurrent ? Theme.cyan : Theme.navy)
-                                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Theme.ink, lineWidth: 1))
-                                .frame(height: height)
-                                .opacity(bar.accuracy == nil ? 0.25 : 1)
-                        }
-                    }
-                    Text(bar.label)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-                .frame(maxWidth: 34)
-                .frame(maxWidth: .infinity)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(bar.label)
-                .accessibilityValue(bar.accuracy.map { $0.formatted(.percent.precision(.fractionLength(0))) }
-                                    ?? "No games")
+                BarMark(x: .value("Period", "\(bar.id)"),
+                        y: .value("Accuracy", bar.accuracy ?? 0.03),
+                        width: .ratio(0.6))
+                    .foregroundStyle(bar.isCurrent ? Theme.cyan : Color.navyLink)
+                    .cornerRadius(4)
+                    .opacity(bar.accuracy == nil ? 0.25
+                             : (selectedID == nil || selectedID == "\(bar.id)") ? 1 : 0.4)
+                    .accessibilityLabel(bar.label)
+                    .accessibilityValue(bar.accuracy.map { $0.formatted(.percent.precision(.fractionLength(0))) }
+                                        ?? "No games")
+            }
+            if let average {
+                RuleMark(y: .value("Average", average))
+                    .foregroundStyle(Theme.warning)
+                    .lineStyle(StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                    .accessibilityLabel("Average")
+                    .accessibilityValue(average.formatted(.percent.precision(.fractionLength(0))))
             }
         }
+        .chartYScale(domain: 0...1)
+        .chartYAxis {
+            AxisMarks(position: .leading, values: [0, 0.5, 1]) { value in
+                AxisGridLine()
+                AxisValueLabel {
+                    if let number = value.as(Double.self) {
+                        Text(number.formatted(.percent.precision(.fractionLength(0))))
+                    }
+                }
+            }
+        }
+        .chartXAxis {
+            AxisMarks { value in
+                AxisValueLabel {
+                    if let id = value.as(String.self), let bar = bars.first(where: { "\($0.id)" == id }) {
+                        Text(bar.label)
+                    }
+                }
+            }
+        }
+        .chartXSelection(value: $selectedID)
+        .animation(.snappy, value: bars.map(\.accuracy))
     }
 }
 
-private struct CategoryBar: View {
-    let score: ProgressViewModel.CategoryScore
+/// Accuracy per category (best first) as horizontal bars, coloured green / amber / red.
+private struct CategoryChart: View {
+    let scores: [ProgressViewModel.CategoryScore]
 
-    private var color: Color {
-        score.accuracy >= 0.7 ? Theme.success : score.accuracy >= 0.5 ? Theme.warning : Theme.danger
+    private func color(_ accuracy: Double) -> Color {
+        accuracy >= 0.7 ? Theme.success : accuracy >= 0.5 ? Theme.warning : Theme.danger
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text(score.name)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.ink)
-                .frame(width: 96, alignment: .leading)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.muted)
-                    Capsule().fill(color)
-                        .frame(width: proxy.size.width * score.accuracy)
+        Chart(scores) { score in
+            BarMark(x: .value("Accuracy", score.accuracy),
+                    y: .value("Category", score.name),
+                    height: .fixed(16))
+                .foregroundStyle(color(score.accuracy))
+                .cornerRadius(8)
+                .annotation(position: .top, alignment: .leading, spacing: 4) {
+                    Text(score.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
                 }
-                .overlay(Capsule().stroke(Theme.ink, lineWidth: 1))
-            }
-            .frame(height: 10)
-
-            Text(score.accuracy.formatted(.percent.precision(.fractionLength(0))))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.ink)
-                .frame(width: 44, alignment: .trailing)
+                .annotation(position: .trailing, spacing: 6) {
+                    Text(score.accuracy.formatted(.percent.precision(.fractionLength(0))))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(score.name)
-        .accessibilityValue(score.accuracy.formatted(.percent.precision(.fractionLength(0))))
+        .chartXScale(domain: 0...1.15)
+        .chartXAxis(.hidden)
+        .chartYAxis(.hidden)
+        .frame(height: CGFloat(scores.count) * 54)
     }
 }
 
@@ -977,47 +1295,89 @@ struct NotificationsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HeaderBand(title: "Notifications", onBack: { dismiss() })
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        ChipButton(title: "All", isSelected: viewModel.filter == .all) {
-                            viewModel.filter = .all
-                        }
-                        ChipButton(title: "Unread (\(viewModel.unreadCount))",
-                                   isSelected: viewModel.filter == .unread) {
-                            viewModel.filter = .unread
-                        }
+            HeaderBand(title: "Notifications") {
+                HeaderBackButton { dismiss() }
+            } trailing: {
+                if viewModel.unreadCount > 0 {
+                    Button("Read all") {
+                        guard let uid = session.user?.id else { return }
+                        Task { await viewModel.markAllRead(for: uid) }
                     }
-                    .padding(.bottom, 4)
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, 6)
+                    .accessibilityLabel("Mark all as read")
+                }
+            }
 
-                    if !viewModel.hasLoaded {
-                        ProgressView().frame(maxWidth: .infinity, minHeight: 200)
-                    } else if viewModel.shown.isEmpty {
-                        StatusMessage(icon: "bell.slash", iconColor: Theme.ink, fill: Theme.highlight,
-                                      title: viewModel.filter == .all ? "No notifications" : "All caught up",
-                                      message: "We'll let you know when something happens.")
-                            .padding(.top, 40)
-                            .frame(maxWidth: .infinity)
-                    } else {
-                        ForEach(viewModel.shown) { notification in
-                            Button {
+            // A List (the brief asks for List/Form) so each card can be swiped to delete.
+            List {
+                HStack(spacing: 10) {
+                    ChipButton(title: "All", isSelected: viewModel.filter == .all) {
+                        viewModel.filter = .all
+                    }
+                    ChipButton(title: "Unread (\(viewModel.unreadCount))",
+                               isSelected: viewModel.filter == .unread) {
+                        viewModel.filter = .unread
+                    }
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 20, leading: 20, bottom: 8, trailing: 20))
+
+                if !viewModel.hasLoaded {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: 200)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else if viewModel.shown.isEmpty {
+                    StatusMessage(icon: "bell.slash", iconColor: Theme.ink, fill: Theme.highlight,
+                                  title: viewModel.filter == .all ? "No notifications" : "All caught up",
+                                  message: "We'll let you know when something happens.")
+                        .padding(.top, 40)
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else {
+                    ForEach(viewModel.shown) { notification in
+                        Button {
+                            guard let uid = session.user?.id else { return }
+                            Task { await viewModel.open(notification, for: uid) }
+                        } label: {
+                            NotificationCard(notification: notification)
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
                                 guard let uid = session.user?.id else { return }
-                                Task { await viewModel.open(notification, for: uid) }
+                                Task { await viewModel.delete(notification, for: uid) }
                             } label: {
-                                NotificationCard(notification: notification)
+                                Label("Delete", systemImage: "trash")
                             }
-                            .buttonStyle(.plain)
+                            .tint(Theme.danger)
+                        }
+                        .swipeActions(edge: .leading) {
+                            if !notification.isRead {
+                                Button {
+                                    guard let uid = session.user?.id else { return }
+                                    Task { await viewModel.open(notification, for: uid) }
+                                } label: {
+                                    Label("Read", systemImage: "envelope.open")
+                                }
+                                .tint(Theme.navy)
+                            }
                         }
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 24)
-                .frame(maxWidth: 600)
-                .frame(maxWidth: .infinity)
-                .animation(.snappy, value: viewModel.shown)
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
+            .animation(.snappy, value: viewModel.shown)
             .refreshable {
                 if let uid = session.user?.id { await viewModel.load(for: uid) }
             }
@@ -1026,7 +1386,7 @@ struct NotificationsView: View {
         .background(Theme.background)
         .toolbar(.hidden, for: .navigationBar)
         .task {
-            if let uid = session.user?.id { await viewModel.load(for: uid) }
+            if let uid = session.user?.id { await viewModel.watch(for: uid) }
         }
     }
 }
@@ -1145,6 +1505,133 @@ private struct StatTile: View {
         .frame(maxWidth: .infinity, minHeight: 64)
         .pqCard(shadow: false)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Small stat with an icon (second row on the Profile).
+private struct MiniStat: View {
+    let icon: String
+    let value: String
+    let label: String
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.navyLink)
+                .accessibilityHidden(true)
+            Text(value)
+                .font(.subheadline.bold())
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(Theme.surface, in: .rect(cornerRadius: Theme.radius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.ink.opacity(0.25), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Share my progress
+
+/// What the share image shows.
+struct ProgressCardData: Sendable {
+    let name: String
+    let initial: String
+    let games: String
+    let winRate: String
+    let average: String
+    let streak: String
+    let mostPlayed: String
+}
+
+/// The image people get when the player taps "Share my progress" (drawn with ImageRenderer).
+struct ProgressShareCard: View {
+    let data: ProgressCardData
+
+    var body: some View {
+        VStack(spacing: 18) {
+            HStack(spacing: 12) {
+                Image(.logo)
+                    .resizable()
+                    .frame(width: 44, height: 44)
+                Text("PolyQuiz")
+                    .font(.title2.weight(.heavy))
+                    .foregroundStyle(.white)
+                Spacer()
+            }
+
+            HStack(spacing: 14) {
+                Text(data.initial)
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .foregroundStyle(.black)
+                    .frame(width: 64, height: 64)
+                    .background(Theme.cyan, in: .circle)
+                    .overlay(Circle().stroke(.black, lineWidth: 2))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(data.name)
+                        .font(.title3.bold())
+                        .foregroundStyle(.white)
+                    Text("Most played: \(data.mostPlayed)")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.8))
+                }
+                Spacer()
+            }
+
+            HStack(spacing: 10) {
+                cardStat(data.games, "Games")
+                cardStat(data.winRate, "Win rate")
+                cardStat(data.average, "Avg score")
+                cardStat(data.streak, "Best streak")
+            }
+        }
+        .padding(24)
+        .frame(width: 400)
+        .background(Theme.navy)
+        .overlay(alignment: .bottom) { Theme.cyan.frame(height: 6) }
+        .environment(\.colorScheme, .light)
+    }
+
+    private func cardStat(_ value: String, _ label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.headline)
+                .foregroundStyle(.black)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.black.opacity(0.7))
+        }
+        .frame(maxWidth: .infinity, minHeight: 56)
+        .background(.white, in: .rect(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.black, lineWidth: 2))
+    }
+}
+
+/// Shared as a PNG. The picture is only drawn when the share sheet asks for it.
+struct ShareableProgress: Transferable {
+    let card: ProgressCardData
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .png) { item in
+            await item.pngData()
+        }
+    }
+
+    @MainActor
+    func pngData() -> Data {
+        let renderer = ImageRenderer(content: ProgressShareCard(data: card))
+        renderer.scale = 3
+        return renderer.uiImage?.pngData() ?? Data()
     }
 }
 

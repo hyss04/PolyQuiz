@@ -21,8 +21,8 @@ Code: `PolyQuiz/Features/Yusuf-202305253/`.
 |------|---------|
 | Registration & Login | Sign Up (name, email, password + confirm, role), Log In, field errors, wrong password, Forgot password + "Check your inbox", "Waiting for admin approval" for Quiz Creator / Challenge Host (with "Continue as Player"). The user stays logged in between launches. |
 | Home | Greeting, daily challenge with a day streak, Join / Create Room, categories, live tournaments (empty until Feature 9), bell with an unread dot, avatar. |
-| Profile | Photo, stats (games played, win rate, average score), milestone badges, quiz history → Game Review, My Progress (week / month / all-time chart, by category), Notifications (All / Unread). |
-| Account | Edit Profile (photo, username, favourite categories, language), Settings, Change Password, Delete account. |
+| Profile | Photo, stats (games played, win rate, average score, streaks, questions, accuracy), milestone badges, Share my progress, quiz history → All Games (search, filters, grouped by month) → Game Review, My Progress (Swift Charts: week / month / all-time, by category), Notifications (All / Unread, swipe to delete, read all). Everything updates live from Firestore. |
+| Account | Edit Profile (photo, username, favourite categories, language; asks before discarding changes), Settings (email verification, change email, preferences), Change Password, Delete account. |
 
 ### Demo accounts (debug builds)
 
@@ -41,7 +41,7 @@ and demo accounts get sample games and notifications so every screen has data.
 - **Views:** `Auth.swift` (all login screens), `Home.swift`, `Profile.swift` (all profile / account screens).
 - **ViewModels** (`ViewModels/`, `@Observable`): one per screen — `SignUpViewModel`, `LogInViewModel`,
   `ForgotPasswordViewModel`, `HomeViewModel`, `ProfileViewModel`, `EditProfileViewModel`, `ProgressViewModel`,
-  `NotificationsViewModel`, `SettingsViewModel`, `ChangePasswordViewModel`, `PhotoCropViewModel`.
+  `NotificationsViewModel`, `SettingsViewModel`, `ChangePasswordViewModel`, `PhotoCropViewModel`, `HistoryViewModel`.
 - **Services:** `SessionStore` (the logged-in user for the whole app, Firebase Auth), `ProfileService` (Firestore
   results and notifications), `CloudinaryUploader` (profile pictures).
 - **Models:** `Core/Models/User.swift`, `Models/ProfileModels.swift` (`GameResult`, `AppNotification`).
@@ -54,7 +54,7 @@ Other screens read the logged-in user with `@Environment(SessionStore.self) var 
 - **Cloud Firestore** — `users/{uid}` (name, email, role, approval status, favourite categories, photo address),
   `users/{uid}/results/{id}` (one finished game) and `users/{uid}/notifications/{id}`.
   Practice and Rooms save a finished game with `ProfileService().save(result, for: uid)`; the Profile stats,
-  history and progress then update.
+  history, progress and Home streak update straight away (Firestore snapshot listeners wrapped in `AsyncThrowingStream`).
 - **Cloudinary** — profile pictures only (the brief allows Cloudinary for media). The photo is cropped to
   512 × 512 on the phone and uploaded with **one `URLSession` request** to an *unsigned* upload preset, so there is
   **no extra library** and **no API secret in the app**; only the picture's web address is stored in Firestore.
@@ -63,9 +63,10 @@ Other screens read the logged-in user with `@Environment(SessionStore.self) var 
 
 ### Tests
 
-`PolyQuizTests/` uses Swift Testing (43 tests): email / password validation, Sign Up and Change Password rules,
-profile stats and badges, My Progress bars and categories, notification filter, daily streak and daily category,
-photo crop maths, Cloudinary image addresses, and Edit Profile (with a fake uploader, so no network is used).
+`PolyQuizTests/` uses Swift Testing (58 tests): email / password validation, Sign Up and Change Password rules,
+profile stats, streaks and badges, All Games filters and month groups, My Progress bars and categories, notification
+filter and read-all, daily streak and category, photo crop maths, Cloudinary image addresses, the share image, and
+Edit Profile (fake uploader, discard check) — no network needed.
 
 ### Known limits
 

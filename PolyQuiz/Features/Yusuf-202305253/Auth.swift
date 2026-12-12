@@ -389,7 +389,7 @@ struct LoadingLabel: View {
     }
 }
 
-private struct EmailField: View {
+struct EmailField: View {
     @Binding var text: String
 
     var body: some View {

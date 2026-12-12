@@ -72,9 +72,9 @@
         "CURRENT_PROJECT_VERSION": "1",
         "ENABLE_PREVIEWS": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "PolyQuiz-Info.plist",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES",
         "INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents": "YES",
-        "INFOPLIST_FILE": "PolyQuiz-Info.plist",
         "INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad": "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight",
         "INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone": "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight",
         "LD_RUNPATH_SEARCH_PATHS": [
@@ -92,21 +92,20 @@
         "SWIFT_VERSION": "5.0",
         "TARGETED_DEVICE_FAMILY": "1,2",
       },
-    },
-    {
+    }, {
       "name": "PolyQuizTests",
       "id": "5A11E57A30B6AFDA00518BF9",
       "product": "Products/PolyQuizTests.xctest",
       "product-type": "bundle.unit-test",
+      "test-host-target": "PolyQuiz",
+      "dependencies": [
+        "PolyQuiz",
+      ],
       "build-phases": [
         "compile-sources",
         "frameworks",
         "resources",
       ],
-      "dependencies": [
-        { "target": "PolyQuiz" },
-      ],
-      "test-host-target": "PolyQuiz",
       "build-settings": {
         "BUNDLE_LOADER": "$(TEST_HOST)",
         "CODE_SIGN_STYLE": "Automatic",
