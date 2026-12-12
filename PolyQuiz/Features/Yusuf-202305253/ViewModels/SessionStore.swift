@@ -106,11 +106,13 @@ final class SessionStore {
 
     // MARK: - Profile (Feature 2)
 
-    /// Saves a new username and favourite categories (Edit Profile).
-    func updateProfile(name: String, favouriteCategories: [String]) async throws {
+    /// Saves a new username, favourite categories and profile picture address (Edit Profile).
+    /// `photoURL` nil = no picture (the initial-letter avatar is shown).
+    func updateProfile(name: String, favouriteCategories: [String], photoURL: String?) async throws {
         guard var user else { return }
         user.name = name
         user.favouriteCategories = favouriteCategories
+        user.PFP = photoURL
         try await save(user)
         state = .signedIn(user)
     }

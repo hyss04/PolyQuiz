@@ -9,6 +9,7 @@
 //  State and logic live in ViewModels/.
 //
 
+import PhotosUI
 import SwiftUI
 
 /// Screens that can be opened from the Profile tab.
@@ -32,6 +33,8 @@ struct ProfileView: View {
     @State private var profile = ProfileViewModel()
     @State private var settings = SettingsViewModel()
     @State private var path: [ProfileRoute] = []
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -43,7 +46,7 @@ struct ProfileView: View {
                         content(for: user)
                             .padding(.horizontal, 20)
                             .padding(.vertical, 24)
-                            .frame(maxWidth: 600)
+                            .frame(maxWidth: horizontalSizeClass == .regular ? 960 : 600)
                             .frame(maxWidth: .infinity)
                     }
                 }
@@ -88,50 +91,85 @@ struct ProfileView: View {
         }
     }
 
+    /// iPhone: one column. iPad (regular width): details on the left, history on the right.
+    @ViewBuilder
     private func content(for user: User) -> some View {
-        VStack(alignment: .leading, spacing: 24) {
-            VStack(spacing: 6) {
-                InitialAvatar(initial: user.initial, size: 72)
-                    .padding(.bottom, 4)
-                Text(user.name)
-                    .font(.title2.bold())
-                    .foregroundStyle(Theme.ink)
-                Text(user.favouriteCategories.isEmpty
-                     ? "No favourite categories yet"
-                     : "Favourites: \(user.favouriteCategories.joined(separator: ", "))")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-
-            HStack(spacing: 10) {
-                StatTile(value: "\(profile.gamesPlayed)", label: "Games")
-                StatTile(value: profile.winRateText, label: "Win rate")
-                StatTile(value: profile.averageScoreText, label: "Avg score")
-            }
-            .redacted(reason: profile.hasLoaded ? [] : .placeholder)
-
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle("Badges")
-                HStack(spacing: 16) {
-                    ForEach(profile.badges) { BadgeCircle(badge: $0) }
+        if horizontalSizeClass == .regular {
+            HStack(alignment: .top, spacing: 32) {
+                VStack(alignment: .leading, spacing: 24) {
+                    identity(for: user)
+                    stats
+                    badges
                 }
+                .frame(maxWidth: 380)
+                history
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 24) {
+                identity(for: user)
+                stats
+                badges
+                history
+            }
+        }
+    }
+
+    private func identity(for user: User) -> some View {
+        VStack(spacing: 6) {
+            ProfileAvatar(initial: user.initial, photoURL: user.PFP, size: 88)
+                .padding(.bottom, 4)
+            Text(user.name)
+                .font(.title2.bold())
+                .foregroundStyle(Theme.ink)
+                .multilineTextAlignment(.center)
+            Text(user.favouriteCategories.isEmpty
+                 ? "No favourite categories yet"
+                 : "Favourites: \(user.favouriteCategories.joined(separator: ", "))")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Three tiles in a row; with very large text sizes they wrap onto more rows.
+    private var stats: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 160 : 96),
+                                     spacing: 10)],
+                  spacing: 10) {
+            StatTile(value: "\(profile.gamesPlayed)", label: "Games")
+            StatTile(value: profile.winRateText, label: "Win rate")
+            StatTile(value: profile.averageScoreText, label: "Avg score")
+        }
+        .redacted(reason: profile.hasLoaded ? [] : .placeholder)
+    }
+
+    private var badges: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle("Badges")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 56, maximum: 72), spacing: 16)],
+                      alignment: .leading, spacing: 16) {
+                ForEach(profile.badges) { BadgeCircle(badge: $0) }
+            }
+        }
+    }
+
+    private var history: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle("Quiz history") {
+                NavigationLink("View progress", value: ProfileRoute.progress)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.navyLink)
             }
 
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle("Quiz history") {
-                    NavigationLink("View progress", value: ProfileRoute.progress)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.navyLink)
-                }
-
-                if !profile.hasLoaded {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, minHeight: 120)
-                } else if profile.results.isEmpty {
-                    EmptyHistoryCard(onPlay: onPlay)
-                } else {
+            if !profile.hasLoaded {
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: 120)
+            } else if profile.results.isEmpty {
+                EmptyHistoryCard(onPlay: onPlay)
+            } else {
+                LazyVStack(spacing: 12) {
                     ForEach(profile.recentResults) { result in
                         NavigationLink(value: ProfileRoute.review(result)) {
                             HistoryRow(result: result)
@@ -197,12 +235,14 @@ private struct EmptyHistoryCard: View {
 
 // MARK: - Edit Profile
 
-/// Figma 2:452 — change username, favourite categories and app language.
+/// Figma 2:452 — change profile picture, username, favourite categories and app language.
+/// Built as a `Form` (the brief asks for Form/List for forms), styled with the PolyQuiz colours.
 struct EditProfileView: View {
     let onSaved: () -> Void
     @State private var viewModel: EditProfileViewModel
     @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var isUsernameFocused: Bool
 
     init(user: User, onSaved: @escaping () -> Void) {
         _viewModel = State(initialValue: EditProfileViewModel(user: user))
@@ -213,44 +253,50 @@ struct EditProfileView: View {
         VStack(spacing: 0) {
             HeaderBand(title: "Edit Profile", onBack: { dismiss() })
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    VStack(spacing: 10) {
-                        InitialAvatar(initial: initial, size: 96)
-                        // Profile pictures come with Cloudinary in a later sprint.
-                        Button("Change photo") {}
-                            .font(.subheadline.weight(.semibold))
-                            .disabled(true)              // greyed out until then
-                            .accessibilityHint("Profile pictures are coming soon")
-                    }
-                    .frame(maxWidth: .infinity)
+            Form {
+                photoSection
 
-                    LabeledField("Username", error: viewModel.usernameError) {
-                        TextField("Username", text: $viewModel.username)
-                            .textContentType(.nickname)
-                            .submitLabel(.done)
+                Section {
+                    TextField("Username", text: $viewModel.username)
+                        .textContentType(.nickname)
+                        .submitLabel(.done)
+                        .focused($isUsernameFocused)
+                } header: {
+                    Text("Username")
+                } footer: {
+                    if let error = viewModel.usernameError {
+                        Label(error, systemImage: "exclamationmark.circle")
+                            .foregroundStyle(Theme.danger)
+                    } else {
+                        Text("Shown on your profile, leaderboards and in rooms.")
                     }
+                }
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        FieldCaption("Favourite categories")
-                        FlowLayout(spacing: 8) {
-                            ForEach(QuizCategory.all, id: \.self) { category in
-                                ChipButton(title: category,
-                                           isSelected: viewModel.favourites.contains(category)) {
-                                    viewModel.toggle(category)
-                                }
+                Section("Favourite categories") {
+                    FlowLayout(spacing: 8) {
+                        ForEach(QuizCategory.all, id: \.self) { category in
+                            ChipButton(title: category,
+                                       isSelected: viewModel.favourites.contains(category)) {
+                                viewModel.toggle(category)
                             }
                         }
                     }
+                    .padding(.vertical, 6)
+                }
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        FieldCaption("App language")
-                        PillPicker(options: AppLanguage.allCases, title: \.rawValue,
-                                   selection: $viewModel.language)
+                Section("App language") {
+                    Picker("App language", selection: $viewModel.language) {
+                        ForEach(AppLanguage.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
 
+                Section {
                     VStack(spacing: 16) {
                         Button {
+                            isUsernameFocused = false
                             Task {
                                 if await viewModel.save(using: session) {
                                     onSaved()
@@ -261,24 +307,80 @@ struct EditProfileView: View {
                             LoadingLabel(title: "Save Changes", isLoading: viewModel.isSaving)
                         }
                         .buttonStyle(PrimaryButtonStyle())
-                        .disabled(viewModel.isSaving)
+                        .disabled(viewModel.isSaving || viewModel.isLoadingPhoto)
 
                         Button("Cancel") { dismiss() }
                             .buttonStyle(SecondaryButtonStyle())
                     }
-                    .padding(.top, 8)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 4))
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 24)
-                .frame(maxWidth: 480)
-                .frame(maxWidth: .infinity)
             }
+            .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
             .bannerOverlay($viewModel.banner)
         }
         .background(Theme.background)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
+        .sheet(item: $viewModel.cropping) { crop in
+            PhotoCropView(viewModel: crop,
+                          onUse: viewModel.useCroppedPhoto,
+                          onCancel: { viewModel.cropping = nil })
+        }
+    }
+
+    /// Avatar with "Choose photo" (opens the photo library) and "Remove photo".
+    private var photoSection: some View {
+        Section {
+            VStack(spacing: 12) {
+                ZStack {
+                    switch viewModel.photoPreview {
+                    case .new(let image):
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 104, height: 104)
+                            .clipShape(.circle)
+                            .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
+                    case .saved(let address):
+                        ProfileAvatar(initial: initial, photoURL: address, size: 104)
+                    case .none:
+                        ProfileAvatar(initial: initial, photoURL: nil, size: 104)
+                    }
+                    if viewModel.isLoadingPhoto {
+                        ProgressView()
+                            .frame(width: 104, height: 104)
+                            .background(.ultraThinMaterial, in: .circle)
+                    }
+                }
+                .accessibilityElement()
+                .accessibilityLabel(viewModel.hasPhoto ? "Profile picture" : "No profile picture")
+
+                HStack(spacing: 20) {
+                    PhotosPicker(selection: $viewModel.pickerItem, matching: .images) {
+                        Label(viewModel.hasPhoto ? "Change photo" : "Choose photo",
+                              systemImage: "photo.on.rectangle")
+                    }
+                    .foregroundStyle(Color.navyLink)
+                    if viewModel.hasPhoto {
+                        Button("Remove", role: .destructive) { viewModel.removePhoto() }
+                            .foregroundStyle(Theme.danger)
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.borderless)            // two separate buttons in one Form row
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .listRowBackground(Color.clear)
+        } footer: {
+            if !CloudinaryConfig.isSetUp {
+                Text("Photo uploads aren't set up yet.")
+            }
+        }
     }
 
     private var initial: String {
@@ -286,9 +388,95 @@ struct EditProfileView: View {
     }
 }
 
+/// Shown after picking a photo: drag to move, pinch to zoom, inside a round mask.
+struct PhotoCropView: View {
+    let viewModel: PhotoCropViewModel
+    let onUse: (Data) -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            GeometryReader { proxy in
+                let side = min(proxy.size.width - 48, proxy.size.height - 120, 380)
+                VStack(spacing: 24) {
+                    Spacer(minLength: 0)
+                    cropArea(side: side)
+                    Text("Drag to move · Pinch to zoom")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel", action: onCancel)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Use photo") {
+                            if let jpeg = viewModel.crop(side: side) { onUse(jpeg) }
+                        }
+                        .fontWeight(.semibold)
+                    }
+                    ToolbarItem(placement: .bottomBar) {
+                        Button("Reset") { withAnimation(.snappy) { viewModel.reset() } }
+                    }
+                }
+            }
+            .navigationTitle("Move and Scale")
+            .navigationBarTitleDisplayMode(.inline)
+            .background(Color.black)
+            .toolbarBackground(.visible, for: .navigationBar)
+        }
+        .preferredColorScheme(.dark)
+        .interactiveDismissDisabled()
+    }
+
+    private func cropArea(side: CGFloat) -> some View {
+        let shown = viewModel.displayedSize(side: side)
+        return Image(uiImage: viewModel.image)
+            .resizable()
+            .frame(width: shown.width, height: shown.height)
+            .offset(viewModel.offset)
+            .frame(width: side, height: side)
+            .clipped()
+            .overlay {
+                // Darken everything outside the circle (even-odd fill makes a hole).
+                Rectangle()
+                    .path(in: CGRect(x: 0, y: 0, width: side, height: side))
+                    .addingCircleHole(diameter: side)
+                    .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
+                    .allowsHitTesting(false)
+                Circle().stroke(.white.opacity(0.9), lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(.rect)
+            .gesture(
+                DragGesture()
+                    .onChanged { viewModel.dragChanged(by: $0.translation, side: side) }
+                    .onEnded { _ in viewModel.gestureEnded() }
+                    .simultaneously(with:
+                        MagnifyGesture()
+                            .onChanged { viewModel.pinchChanged(by: $0.magnification, side: side) }
+                            .onEnded { _ in viewModel.gestureEnded() })
+            )
+            .accessibilityLabel("Photo preview")
+            .accessibilityHint("Drag to move the photo and pinch to zoom")
+    }
+}
+
+private extension Path {
+    /// The same square with a round hole in the middle (used with an even-odd fill).
+    func addingCircleHole(diameter: CGFloat) -> Path {
+        var path = self
+        path.addEllipse(in: CGRect(x: 0, y: 0, width: diameter, height: diameter))
+        return path
+    }
+}
+
 // MARK: - Settings
 
 /// Figma 27:463 — account details, preferences, log out and delete account.
+/// A standard iOS `Form` (the brief asks for Form/List for forms), on the PolyQuiz background.
 struct SettingsView: View {
     @Bindable var viewModel: SettingsViewModel
     @Environment(SessionStore.self) private var session
@@ -298,61 +486,71 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             HeaderBand(title: "Settings", onBack: { dismiss() })
 
-            ScrollView {
-                VStack(spacing: 20) {
-                    VStack(spacing: 0) {
-                        SettingsRow("Username") { valueText(session.user?.name ?? "") }
-                        Divider()
-                        SettingsRow("Email") { valueText(session.user?.email ?? "") }
-                        Divider()
-                        NavigationLink(value: ProfileRoute.changePassword) {
-                            SettingsRow("Change password") { chevron }
-                        }
-                        .buttonStyle(.plain)
-                        Divider()
-                        SettingsRow("Notifications") {
-                            Toggle("Notifications", isOn: $viewModel.notificationsOn)
-                                .labelsHidden()
-                                .tint(Theme.navy)
-                        }
-                        Divider()
-                        SettingsRow("Language") {
-                            Picker("Language", selection: $viewModel.language) {
-                                ForEach(AppLanguage.allCases) { Text($0.rawValue).tag($0) }
-                            }
-                            .pickerStyle(.menu)
-                            .tint(.secondary)
+            Form {
+                Section("Account") {
+                    HStack(spacing: 14) {
+                        ProfileAvatar(initial: session.user?.initial ?? "?",
+                                      photoURL: session.user?.PFP, size: 48)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(session.user?.name ?? "")
+                                .font(.headline)
+                            Text(session.user?.userRole.title ?? "")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .pqCard(shadow: false)
+                    .padding(.vertical, 4)
+                    .accessibilityElement(children: .combine)
 
-                    VStack(spacing: 0) {
-                        Button {
+                    LabeledContent("Email") {
+                        Text(session.user?.email ?? "")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    NavigationLink("Change password", value: ProfileRoute.changePassword)
+                }
+
+                Section {
+                    Toggle(isOn: $viewModel.notificationsOn) {
+                        Label("Notifications", systemImage: "bell")
+                    }
+                    .tint(Color.navyLink)
+
+                    Picker(selection: $viewModel.language) {
+                        ForEach(AppLanguage.allCases) { Text($0.rawValue).tag($0) }
+                    } label: {
+                        Label("Language", systemImage: "globe")
+                    }
+                    .pickerStyle(.menu)
+                } header: {
+                    Text("Preferences")
+                } footer: {
+                    Text("Saved on this device.")
+                }
+
+                Section {
+                    Group {
+                        Button(role: .destructive) {
                             session.logOut()
                         } label: {
-                            DangerRow(title: "Log out", icon: "chevron.left")
+                            Label("Log out", systemImage: "rectangle.portrait.and.arrow.right")
                         }
-                        Divider()
-                        Button {
+                        Button(role: .destructive) {
                             viewModel.askToDelete()
                         } label: {
-                            DangerRow(title: "Delete account", icon: "trash")
+                            Label("Delete account", systemImage: "trash")
                         }
                     }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 16)
-                    .pqCard(shadow: false)
-
+                    .foregroundStyle(Theme.danger)
+                } footer: {
                     Text("PolyQuiz v\(appVersion) · Bahrain Polytechnic")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 12)
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 24)
-                .frame(maxWidth: 600)
-                .frame(maxWidth: .infinity)
             }
+            .scrollContentBackground(.hidden)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
             .bannerOverlay($viewModel.banner)
         }
         .background(Theme.background)
@@ -363,65 +561,8 @@ struct SettingsView: View {
         }
     }
 
-    private func valueText(_ text: String) -> some View {
-        Text(text)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .truncationMode(.middle)
-    }
-
-    private var chevron: some View {
-        Image(systemName: "chevron.right")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
-    }
-
     private var appVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-    }
-}
-
-/// One line of the Settings card: a label on the left, anything on the right.
-private struct SettingsRow<Accessory: View>: View {
-    let title: String
-    @ViewBuilder var accessory: Accessory
-
-    init(_ title: String, @ViewBuilder accessory: () -> Accessory) {
-        self.title = title
-        self.accessory = accessory()
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.ink)
-            Spacer(minLength: 8)
-            accessory
-        }
-        .frame(minHeight: 56)
-        .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct DangerRow: View {
-    let title: String
-    let icon: String
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon)
-                .frame(width: 22)
-                .accessibilityHidden(true)
-            Text(title)
-            Spacer()
-        }
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(Theme.danger)
-        .frame(minHeight: 56)
-        .contentShape(.rect)
     }
 }
 
@@ -959,20 +1100,30 @@ private struct NotificationCard: View {
 
 // MARK: - Building blocks
 
-/// Round avatar with the first letter of the name (photos come later with Cloudinary).
-struct InitialAvatar: View {
+/// Round avatar: the profile picture from Cloudinary, or the first letter of the name
+/// while it loads, if it fails, or when there is no picture.
+struct ProfileAvatar: View {
     let initial: String
+    var photoURL: String?
     var size: CGFloat = 72
 
     var body: some View {
-        Text(initial)
-            .font(.system(size: size * 0.45, weight: .bold, design: .rounded))
-            .foregroundStyle(Theme.ink)
-            .frame(width: size, height: size)
-            .background(Theme.highlight, in: .circle)
-            .background(Theme.surface, in: .circle)
-            .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
-            .accessibilityHidden(true)
+        AsyncImage(url: avatarURL(photoURL, size: Int(size * 3))) { phase in
+            if let image = phase.image {
+                image.resizable().scaledToFill()
+            } else {
+                Text(initial)
+                    .font(.system(size: size * 0.45, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.ink)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.highlight)
+                    .background(Theme.surface)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(.circle)
+        .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
+        .accessibilityHidden(true)
     }
 }
 
