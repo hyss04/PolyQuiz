@@ -123,7 +123,7 @@ struct ProfileView: View {
                 SectionTitle("Quiz history") {
                     NavigationLink("View progress", value: ProfileRoute.progress)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.profileLink)
+                        .foregroundStyle(Color.navyLink)
                 }
 
                 if !profile.hasLoaded {
@@ -958,13 +958,6 @@ private struct NotificationCard: View {
 }
 
 // MARK: - Building blocks
-
-extension Color {
-    /// Navy links are hard to read on black, so links turn cyan in dark mode.
-    static let profileLink = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(Theme.cyan) : UIColor(Theme.navy)
-    })
-}
 
 /// Round avatar with the first letter of the name (photos come later with Cloudinary).
 struct InitialAvatar: View {

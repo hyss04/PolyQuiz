@@ -80,12 +80,13 @@ struct WelcomeView: View {
 
             HStack(spacing: 0) {
                 Text("Poly")
+                    .foregroundStyle(Color.navyWordmark)
                 Text("Quiz")
+                    .foregroundStyle(Theme.navy)   // navy on the cyan box reads in both modes
                     .padding(.horizontal, 2)
                     .background(Theme.cyan)
             }
             .font(.system(size: 36, weight: .heavy, design: .rounded))
-            .foregroundStyle(Theme.navy)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("PolyQuiz")
             .accessibilityAddTraits(.isHeader)
@@ -185,7 +186,7 @@ private struct LogInForm: View {
                 }
                 Button("Forgot password?", action: onForgotPassword)
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Theme.navy)
+                    .foregroundStyle(Color.navyLink)
             }
 
             Button {
@@ -266,7 +267,7 @@ struct ForgotPasswordView: View {
     private var requestContent: some View {
         VStack(spacing: 28) {
             StatusMessage(icon: "envelope",
-                          iconColor: Theme.navy,
+                          iconColor: Color.navyLink,
                           fill: Theme.highlight,
                           title: "Forgot your password?",
                           message: "Enter the email you signed up with and we will send you a link to reset it.")
@@ -302,7 +303,7 @@ struct ForgotPasswordView: View {
                     Task { await viewModel.sendResetLink(using: session) }
                 }
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.navy)
+                    .foregroundStyle(Color.navyLink)
             }
         }
     }
@@ -328,7 +329,7 @@ struct AccountPendingView: View {
                 HStack(spacing: 12) {
                     Image(systemName: "envelope")
                         .font(.title3)
-                        .foregroundStyle(Theme.navy)
+                        .foregroundStyle(Color.navyLink)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Request sent")
@@ -406,7 +407,7 @@ private struct SwitchModeLink: View {
 
     var body: some View {
         Button(action: action) {
-            Text(text).foregroundStyle(Theme.navy)
+            Text(text).foregroundStyle(Color.navyLink)
         }
         .font(.subheadline)
         .frame(maxWidth: .infinity)
@@ -685,6 +686,21 @@ extension View {
     }
 }
 
+// MARK: - Colours
+
+extension Color {
+    /// Navy text and icons are hard to read on black, so they turn cyan in dark mode.
+    /// Used for links, outline-button text and icons on the auth and profile screens.
+    static let navyLink = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(Theme.cyan) : UIColor(Theme.navy)
+    })
+
+    /// The "Poly" half of the wordmark: navy in light mode, white in dark mode.
+    static let navyWordmark = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .white : UIColor(Theme.navy)
+    })
+}
+
 /// Navy button with the hard offset shadow used across PolyQuiz.
 struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
@@ -704,7 +720,7 @@ struct SecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         PressableButtonBody(configuration: configuration,
                             fill: Theme.surface,
-                            textColor: Theme.navy,
+                            textColor: Color.navyLink,
                             isEnabled: isEnabled)
     }
 }

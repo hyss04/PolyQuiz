@@ -85,7 +85,7 @@ private struct MainTabView: View {
                 ProfileView(onPlay: { selection = .practice })
             }
         }
-        .tint(Theme.navy)
+        .tint(Color.navyLink)   // navy, cyan in dark mode
     }
 }
 
