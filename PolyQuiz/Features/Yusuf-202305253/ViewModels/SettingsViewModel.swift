@@ -34,6 +34,18 @@ final class SettingsViewModel {
     }
     var banner: Banner?
 
+    /// Games per week to aim for (0 = off). Profile reads the same key with @AppStorage.
+    var weeklyGoal: Int {
+        didSet {
+            UserDefaults.standard.set(weeklyGoal, forKey: WeeklyGoal.key)
+            if weeklyGoal != oldValue { Task { await ReminderService.shared.rescheduleWithLatest() } }
+        }
+    }
+
+    /// "Show my stats to other players" (stored with the public stats in Firestore).
+    private(set) var statsPublic = true
+    private(set) var isSavingPrivacy = false
+
     // Delete account sheet
     var isDeleteSheetShown = false
     var deletePassword = "" { didSet { if deletePassword != oldValue { deleteError = nil } } }
@@ -56,6 +68,7 @@ final class SettingsViewModel {
     private(set) var emailLinkSentTo: String?
 
     init() {
+        weeklyGoal = UserDefaults.standard.integer(forKey: WeeklyGoal.key)
         let defaults = UserDefaults.standard
         notificationsOn = defaults.object(forKey: AppPreferences.notificationsKey) as? Bool ?? true
         let time = ReminderService.shared.time
@@ -84,6 +97,24 @@ final class SettingsViewModel {
             notificationsDenied = false
         }
         await ReminderService.shared.rescheduleWithLatest()
+    }
+
+    func loadPrivacy(for uid: String) async {
+        statsPublic = await !PublicStatsSync.isHidden(uid)
+    }
+
+    func setStatsPublic(_ isPublic: Bool, for uid: String) async {
+        guard isPublic != statsPublic, !isSavingPrivacy else { return }
+        statsPublic = isPublic
+        isSavingPrivacy = true
+        defer { isSavingPrivacy = false }
+        do {
+            try await PublicStatsSync.setHidden(!isPublic, for: uid)
+        } catch {
+            statsPublic = !isPublic
+            banner = Banner(kind: .error, title: "Couldn't change your privacy",
+                            message: "Check your connection and try again.")
+        }
     }
 
     func checkPermission() async {

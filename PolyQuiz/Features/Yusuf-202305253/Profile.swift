@@ -23,6 +23,7 @@ enum ProfileRoute: Hashable {
     case review(GameResult)
     case notifications
     case publicProfile(String)      // user id
+    case mistakes
 }
 
 // MARK: - Profile
@@ -36,6 +37,8 @@ struct ProfileView: View {
     @State private var profile = ProfileViewModel()
     @State private var settings = SettingsViewModel()
     @State private var path: [ProfileRoute] = []
+    /// Preference set in Settings (0 = off); @AppStorage redraws the Profile when it changes.
+    @AppStorage(WeeklyGoal.key) private var weeklyGoal = 0
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -163,6 +166,17 @@ struct ProfileView: View {
                 MiniStat(icon: "target", value: profile.accuracyText, label: "Accuracy")
             }
 
+            if weeklyGoal > 0 {
+                WeeklyGoalCard(played: WeeklyGoal.gamesThisWeek(profile.results), goal: weeklyGoal)
+            } else {
+                NavigationLink(value: ProfileRoute.settings) {
+                    Label("Set a weekly goal", systemImage: "scope")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.navyLink)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+            }
+
             if let user = session.user, profile.gamesPlayed > 0 {
                 ShareLink(item: ShareableProgress(card: progressCard(for: user)),
                           preview: SharePreview("My PolyQuiz progress", image: Image(.logo))) {
@@ -217,14 +231,25 @@ struct ProfileView: View {
                     }
                 }
 
-                NavigationLink(value: ProfileRoute.history) {
-                    Label("See all \(profile.gamesPlayed) games", systemImage: "list.bullet")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.navyLink)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                HStack(spacing: 8) {
+                    NavigationLink(value: ProfileRoute.history) {
+                        Label("All \(profile.gamesPlayed) games", systemImage: "list.bullet")
+                    }
+                    Spacer()
+                    NavigationLink(value: ProfileRoute.mistakes) {
+                        Label(mistakesTitle, systemImage: "xmark.circle")
+                    }
                 }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.navyLink)
+                .frame(minHeight: 44)
             }
         }
+    }
+
+    private var mistakesTitle: String {
+        let count = MistakesViewModel.toFixCount(profile.results)
+        return count == 0 ? "My mistakes" : "My mistakes (\(count))"
     }
 
     @ViewBuilder
@@ -248,6 +273,8 @@ struct ProfileView: View {
             NotificationsView()
         case .publicProfile(let userID):
             PublicProfileView(userID: userID)
+        case .mistakes:
+            MistakesView(profile: profile, onPractice: onPlay)
         }
     }
 }
@@ -600,6 +627,13 @@ struct SettingsView: View {
                         #endif
                     }
 
+                    Picker(selection: $viewModel.weeklyGoal) {
+                        ForEach(WeeklyGoal.options, id: \.self) { Text(WeeklyGoal.title(for: $0)).tag($0) }
+                    } label: {
+                        Label("Weekly goal", systemImage: "scope")
+                    }
+                    .pickerStyle(.menu)
+
                     Picker(selection: $viewModel.language) {
                         ForEach(AppLanguage.allCases) { Text($0.rawValue).tag($0) }
                     } label: {
@@ -615,6 +649,25 @@ struct SettingsView: View {
                     } else {
                         Text("A reminder to keep your streak, only on days you haven't played yet. Saved on this device.")
                     }
+                }
+
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { viewModel.statsPublic },
+                        set: { isPublic in
+                            guard let uid = session.user?.id else { return }
+                            Task { await viewModel.setStatsPublic(isPublic, for: uid) }
+                        })) {
+                        Label("Show my stats to other players", systemImage: "eye")
+                    }
+                    .tint(Color.navyLink)
+                    .disabled(viewModel.isSavingPrivacy)
+                } header: {
+                    Text("Privacy")
+                } footer: {
+                    Text(viewModel.statsPublic
+                         ? "Other players can see your games, win rate, scores and streak on your public profile. Your email is never shown."
+                         : "Other players only see your name, photo, favourites and badges.")
                 }
 
                 Section {
@@ -648,6 +701,7 @@ struct SettingsView: View {
         .task {
             await session.refreshEmailStatus()
             await viewModel.checkPermission()
+            if let uid = session.user?.id { await viewModel.loadPrivacy(for: uid) }
         }
         .sheet(isPresented: $viewModel.isDeleteSheetShown) {
             DeleteAccountSheet(viewModel: viewModel)
@@ -1025,6 +1079,9 @@ struct MyProgressView: View {
                                selection: $viewModel.period.animation(.snappy))
 
                     accuracyCard
+
+                    SectionTitle("Activity")
+                    ActivityCalendarCard(results: results)
 
                     SectionTitle("By category")
                     if viewModel.categoryScores.isEmpty {
@@ -1572,6 +1629,309 @@ private struct MiniStat: View {
     }
 }
 
+// MARK: - Weekly goal
+
+/// "This week: 4 of 10 games" with a progress ring (Profile).
+private struct WeeklyGoalCard: View {
+    let played: Int
+    let goal: Int
+
+    var body: some View {
+        let fraction = WeeklyGoal.fraction(played: played, goal: goal)
+        HStack(spacing: 14) {
+            ZStack {
+                Circle().stroke(Theme.muted, lineWidth: 7)
+                Circle()
+                    .trim(from: 0, to: fraction)
+                    .stroke(played >= goal ? Theme.success : Theme.cyan,
+                            style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Text("\(min(played, 99))")
+                    .font(.headline)
+                    .foregroundStyle(Theme.ink)
+            }
+            .frame(width: 52, height: 52)
+            .animation(.snappy, value: fraction)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("This week: \(played) of \(goal) games")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Theme.ink)
+                Text(WeeklyGoal.message(played: played, goal: goal))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .pqCard(shadow: false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Weekly goal")
+        .accessibilityValue("\(played) of \(goal) games. \(WeeklyGoal.message(played: played, goal: goal))")
+    }
+}
+
+// MARK: - Activity calendar
+
+/// A month grid on My Progress: the darker a day, the more games were played. Tap a day to list its games.
+private struct ActivityCalendarCard: View {
+    let results: [GameResult]
+    @State private var month = Date.now
+    @State private var selectedDay: Date?
+
+    private let calendar = Calendar.current
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 7)
+
+    var body: some View {
+        let days = ActivityCalendar.days(in: month, results: results, calendar: calendar)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Button { changeMonth(by: -1) } label: {
+                    Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Previous month")
+                Spacer()
+                VStack(spacing: 2) {
+                    Text(month.formatted(.dateTime.month(.wide).year()))
+                        .font(.headline)
+                    Text("\(ActivityCalendar.activeDays(in: month, results: results, calendar: calendar)) days played")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button { changeMonth(by: 1) } label: {
+                    Image(systemName: "chevron.right").frame(width: 44, height: 44)
+                }
+                .disabled(calendar.isDate(month, equalTo: .now, toGranularity: .month))
+                .accessibilityLabel("Next month")
+            }
+            .foregroundStyle(Theme.ink)
+            .buttonStyle(.plain)
+
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(Array(ActivityCalendar.weekdaySymbols(calendar: calendar).enumerated()), id: \.offset) { _, symbol in
+                    Text(symbol)
+                        .font(.caption2.bold())
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                ForEach(Array(days.enumerated()), id: \.offset) { _, day in
+                    if let day { dayCell(day) } else { Color.clear.frame(height: 34) }
+                }
+            }
+
+            legend
+
+            if let selectedDay {
+                selectedGames(on: selectedDay)
+            }
+        }
+        .padding(16)
+        .pqCard(shadow: false)
+        .animation(.snappy, value: selectedDay)
+    }
+
+    private func dayCell(_ day: CalendarDay) -> some View {
+        let isSelected = selectedDay.map { calendar.isDate($0, inSameDayAs: day.date) } ?? false
+        return Button {
+            selectedDay = isSelected ? nil : day.date
+        } label: {
+            Text("\(calendar.component(.day, from: day.date))")
+                .font(.caption.weight(day.games > 0 ? .bold : .regular))
+                .foregroundStyle(day.level >= 2 ? .black : Theme.ink)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(Self.fill(level: day.level), in: .rect(cornerRadius: 8))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(isSelected ? Theme.ink : (calendar.isDateInToday(day.date) ? Color.navyLink : .clear),
+                                lineWidth: isSelected ? 2 : 1.5)
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(day.date.formatted(.dateTime.day().month(.wide)))
+        .accessibilityValue(day.games == 1 ? "1 game" : "\(day.games) games")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private static func fill(level: Int) -> Color {
+        switch level {
+        case 0:  Theme.muted.opacity(0.6)
+        case 1:  Theme.cyan.opacity(0.35)
+        case 2:  Theme.cyan.opacity(0.7)
+        default: Theme.cyan
+        }
+    }
+
+    private var legend: some View {
+        HStack(spacing: 4) {
+            Spacer()
+            Text("Less").font(.caption2).foregroundStyle(.secondary)
+            ForEach(0..<4) { level in
+                RoundedRectangle(cornerRadius: 3).fill(Self.fill(level: level)).frame(width: 12, height: 12)
+            }
+            Text("More").font(.caption2).foregroundStyle(.secondary)
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func selectedGames(on day: Date) -> some View {
+        let games = ActivityCalendar.games(on: day, in: results, calendar: calendar)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                .font(.subheadline.bold())
+                .foregroundStyle(Theme.ink)
+            if games.isEmpty {
+                Text("No games on this day.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(games) { game in
+                NavigationLink(value: ProfileRoute.review(game)) {
+                    HStack {
+                        Text(game.title).font(.footnote.weight(.semibold))
+                        Spacer()
+                        Text("\(game.score) / \(game.total)").font(.footnote)
+                        Image(systemName: "chevron.right").font(.caption2)
+                    }
+                    .foregroundStyle(Theme.ink)
+                    .frame(minHeight: 36)
+                }
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private func changeMonth(by value: Int) {
+        guard let next = calendar.date(byAdding: .month, value: value, to: month) else { return }
+        month = next
+        selectedDay = nil
+    }
+}
+
+// MARK: - Review my mistakes
+
+/// Every question answered wrongly, grouped by category. "To fix" hides the ones answered
+/// correctly in a later game.
+struct MistakesView: View {
+    let profile: ProfileViewModel
+    var onPractice: () -> Void = {}
+    @State private var viewModel = MistakesViewModel()
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let sections = viewModel.sections(profile.results)
+        let all = MistakesViewModel.mistakes(from: profile.results)
+
+        VStack(spacing: 0) {
+            HeaderBand(title: "My Mistakes", onBack: { dismiss() })
+
+            List {
+                VStack(alignment: .leading, spacing: 10) {
+                    PillPicker(options: MistakesViewModel.Filter.allCases, title: \.rawValue,
+                               selection: $viewModel.filter.animation(.snappy))
+                    Text("\(all.filter { !$0.isFixed }.count) to fix · \(all.filter(\.isFixed).count) fixed in a later game")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 4, trailing: 20))
+
+                if sections.isEmpty {
+                    emptyState
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+
+                ForEach(sections) { section in
+                    Section {
+                        ForEach(section.mistakes) { mistake in
+                            MistakeRow(mistake: mistake)
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                        }
+                    } header: {
+                        HStack {
+                            Label(section.category, systemImage: CategoryIcon.name(for: section.category))
+                                .font(.headline)
+                                .foregroundStyle(Theme.ink)
+                            Spacer()
+                            Button("Practice these", action: onPractice)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.navyLink)
+                        }
+                        .textCase(nil)
+                        .padding(.horizontal, 4)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .frame(maxWidth: 680)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Theme.background)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "checkmark.seal")
+                .font(.largeTitle)
+                .foregroundStyle(Theme.success)
+            Text(profile.results.isEmpty ? "No games yet" : "Nothing to fix")
+                .font(.headline)
+                .foregroundStyle(Theme.ink)
+            Text(profile.results.isEmpty
+                 ? "Your wrong answers will appear here after your first game."
+                 : "Every question you missed was answered right in a later game.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+    }
+}
+
+private struct MistakeRow: View {
+    let mistake: Mistake
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(mistake.question)
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Theme.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if mistake.isFixed {
+                    Text("Fixed")
+                        .font(.caption.bold())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(Theme.success, in: .capsule)
+                }
+            }
+            Label("Your answer: \(mistake.yourAnswer)", systemImage: "xmark")
+                .foregroundStyle(Theme.danger)
+            Label("Correct: \(mistake.correctAnswer)", systemImage: "checkmark")
+                .foregroundStyle(Theme.success)
+            Text(mistake.playedAt.formatted(.dateTime.day().month(.abbreviated)))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .font(.subheadline)
+        .padding(14)
+        .background(Theme.surface, in: .rect(cornerRadius: Theme.radius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius)
+            .stroke(mistake.isFixed ? Theme.ink.opacity(0.3) : Theme.danger, lineWidth: Theme.border))
+        .accessibilityElement(children: .combine)
+    }
+}
+
 // MARK: - Public profile
 
 /// Read-only profile of any player: photo, name, role, favourites, stats and badges.
@@ -1668,7 +2028,13 @@ struct PublicProfileView: View {
     private func stats(_ stats: PublicStats) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionTitle("Stats")
-            if stats.games == 0 {
+            if stats.isHidden {
+                Label("This player keeps their stats private.", systemImage: "lock")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .pqCard(shadow: false)
+            } else if stats.games == 0 {
                 Text("No games played yet.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)

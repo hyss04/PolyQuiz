@@ -22,7 +22,8 @@ struct PlannedReminder: Equatable {
 /// except today when the player has already played or the time has passed.
 enum ReminderPlanner {
     static func plan(now: Date, hour: Int, minute: Int, playedToday: Bool, streak: Int,
-                     favourites: [String], days: Int = 7, calendar: Calendar = .current) -> [PlannedReminder] {
+                     favourites: [String], weekly: (played: Int, goal: Int)? = nil,
+                     days: Int = 7, calendar: Calendar = .current) -> [PlannedReminder] {
         (0..<days).compactMap { offset in
             guard let day = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: now)),
                   let date = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)
@@ -30,7 +31,11 @@ enum ReminderPlanner {
             if offset == 0 && (playedToday || date <= now) { return nil }
 
             let category = HomeViewModel.dailyCategory(favourites: favourites, on: date, calendar: calendar)
-            let body = "Today's challenge: \(category) · \(HomeViewModel.dailyQuestionCount) questions."
+            var body = "Today's challenge: \(category) · \(HomeViewModel.dailyQuestionCount) questions."
+            // Today's reminder also says how the weekly goal is going (only today's count is known).
+            if offset == 0, let weekly, weekly.goal > 0, weekly.played < weekly.goal {
+                body += " \(weekly.played) of \(weekly.goal) games this week."
+            }
             // Only today's reminder can know the streak for sure.
             let title: String
             if offset == 0 && streak > 0 {
@@ -102,7 +107,8 @@ final class ReminderService: NSObject, UNUserNotificationCenterDelegate {
             now: .now, hour: time.hour, minute: time.minute,
             playedToday: results.contains { Calendar.current.isDateInToday($0.playedAt) },
             streak: Streak.days(playedOn: results.map(\.playedAt)),
-            favourites: favourites)
+            favourites: favourites,
+            weekly: (WeeklyGoal.gamesThisWeek(results), WeeklyGoal.current))
         for (index, reminder) in reminders.enumerated() {
             try? await add(reminder, id: Self.idPrefix + "\(index)",
                            trigger: UNCalendarNotificationTrigger(

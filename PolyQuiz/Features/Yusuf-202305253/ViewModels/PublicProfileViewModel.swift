@@ -24,8 +24,22 @@ struct PublicStats: Codable, Equatable {
     var averageScore: Double = 0      // out of 10
     var bestStreak: Int = 0
     var mostPlayed: String?
+    /// The player turned off "Show my stats to other players" (nil in older documents = shown).
+    var hidden: Bool?
+
+    var isHidden: Bool { hidden == true }
 
     init() {}
+
+    /// What a private player shares: only what their badges already show (no numbers).
+    func privateVersion() -> PublicStats {
+        var stats = PublicStats()
+        stats.hidden = true
+        stats.games = games >= 10 ? 10 : min(games, 1)
+        stats.wins = min(wins, 1)
+        stats.perfectGames = min(perfectGames, 1)
+        return stats
+    }
 
     init(results: [GameResult], calendar: Calendar = .current) {
         games = results.count
@@ -83,18 +97,49 @@ struct PublicPlayer: Equatable {
 }
 
 /// Keeps the player's own `publicStats` up to date. Writes only when the numbers change.
+/// If the player made their stats private, only the badge-level summary is written.
 enum PublicStatsSync {
     private static var lastSaved: [String: PublicStats] = [:]
+    private static var hiddenByUser: [String: Bool] = [:]
+    private static var lastResults: [String: [GameResult]] = [:]
+
+    /// Read once from the player's own document, then remembered.
+    static func isHidden(_ uid: String) async -> Bool {
+        if let hidden = hiddenByUser[uid] { return hidden }
+        let hidden = (try? await ProfileService().loadPublicPlayer(uid))?.stats?.isHidden ?? false
+        hiddenByUser[uid] = hidden
+        return hidden
+    }
 
     static func publish(_ results: [GameResult], for uid: String) async {
-        let stats = PublicStats(results: results)
-        guard lastSaved[uid] != stats else { return }
+        lastResults[uid] = results
+        try? await save(results, for: uid)
+    }
+
+    /// Settings → "Show my stats to other players".
+    static func setHidden(_ hidden: Bool, for uid: String) async throws {
+        let previous = hiddenByUser[uid]
+        hiddenByUser[uid] = hidden
         do {
-            try await ProfileService().savePublicStats(stats, for: uid)
-            lastSaved[uid] = stats
+            let results: [GameResult]
+            if let known = lastResults[uid] {
+                results = known
+            } else {
+                results = try await ProfileService().loadResults(for: uid)
+            }
+            try await save(results, for: uid)
         } catch {
-            // Not important enough to bother the player: it is tried again next time.
+            hiddenByUser[uid] = previous
+            throw error
         }
+    }
+
+    private static func save(_ results: [GameResult], for uid: String) async throws {
+        let full = PublicStats(results: results)
+        let stats = await isHidden(uid) ? full.privateVersion() : full
+        guard lastSaved[uid] != stats else { return }
+        try await ProfileService().savePublicStats(stats, for: uid)
+        lastSaved[uid] = stats
     }
 }
 
