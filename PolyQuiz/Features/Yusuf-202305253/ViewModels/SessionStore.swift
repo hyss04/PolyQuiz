@@ -56,9 +56,10 @@ final class SessionStore {
     // MARK: - Actions
 
     /// Creates the Firebase account and the user's profile document.
-    /// `status` is only passed for the built-in demo accounts; normally the role decides it.
+    /// The role decides the status: Quiz Creator / Challenge Host wait for an admin.
+    /// `termsAcceptedAt` records when the user agreed to the Terms of Service.
     func signUp(name: String, email: String, password: String, role: UserRole,
-                status: AccountStatus? = nil) async throws {
+                termsAcceptedAt: Date = .now) async throws {
         isAuthenticating = true
         defer { isAuthenticating = false }
 
@@ -67,7 +68,8 @@ final class SessionStore {
                         name: name,
                         email: email,
                         userRole: role,
-                        status: status ?? (role.needsAdminApproval ? .pending : .approved))
+                        status: role.needsAdminApproval ? .pending : .approved,
+                        termsAcceptedAt: termsAcceptedAt)
         do {
             try await save(newUser)
         } catch {
@@ -75,7 +77,7 @@ final class SessionStore {
             try? await result.user.delete()
             throw error
         }
-        // Ask the user to confirm their email (not for the made-up demo addresses).
+        // Ask the user to confirm their email (not for made-up @polyquiz.test test addresses).
         if !Self.isDemoEmail(email) {
             try? await result.user.sendEmailVerification()
         }

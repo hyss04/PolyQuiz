@@ -82,14 +82,30 @@ enum QuizCategory {
 
 // MARK: - Preferences (kept on the device, as the brief allows)
 
-enum AppLanguage: String, CaseIterable, Identifiable {
-    case english = "English"
-    case arabic = "Arabic"
-
-    var id: Self { self }
+enum AppPreferences {
+    static let notificationsKey = "notificationsEnabled"
+    static let appearanceKey = "appearance"
 }
 
-enum AppPreferences {
-    static let languageKey = "appLanguage"
-    static let notificationsKey = "notificationsEnabled"
+/// Light / dark mode chosen in Settings. Automatic follows the iPhone's own setting.
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case automatic = "Automatic"
+    case light = "Light"
+    case dark = "Dark"
+
+    var id: Self { self }
+
+    /// Icon for the Settings row.
+    var icon: String {
+        switch self {
+        case .automatic: "circle.lefthalf.filled"
+        case .light: "sun.max"
+        case .dark: "moon"
+        }
+    }
+
+    /// The saved choice, or Automatic if nothing (or something unknown) is saved.
+    static func saved(in defaults: UserDefaults = .standard) -> AppAppearance {
+        defaults.string(forKey: AppPreferences.appearanceKey).flatMap(AppAppearance.init(rawValue:)) ?? .automatic
+    }
 }

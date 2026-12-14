@@ -24,6 +24,9 @@ struct WelcomeView: View {
     @State private var signUp: SignUpViewModel
     @State private var logIn: LogInViewModel
     @State private var path: [AuthRoute] = []
+    /// The wordmark grows and shrinks with the user's text size (HIG: Dynamic Type).
+    @ScaledMetric(relativeTo: .largeTitle) private var wordmarkSize: CGFloat = 36
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     init(mode: AuthMode = .signUp,
          signUp: SignUpViewModel = SignUpViewModel(),
@@ -42,7 +45,7 @@ struct WelcomeView: View {
 
                     switch mode {
                     case .signUp:
-                        SignUpForm(viewModel: signUp) { switchTo(.logIn) }
+                        SignUpForm(viewModel: signUp)
                     case .logIn:
                         LogInForm(viewModel: logIn,
                                   onForgotPassword: { path.append(.forgotPassword(email: logIn.email)) })
@@ -50,7 +53,7 @@ struct WelcomeView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 24)
-                .frame(maxWidth: 480)          // keeps the form readable on iPad
+                .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? 720 : 480)   // readable on iPad, wider for very large text
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -64,10 +67,6 @@ struct WelcomeView: View {
                 }
             }
         }
-    }
-
-    private func switchTo(_ newMode: AuthMode) {
-        withAnimation(.snappy) { mode = newMode }
     }
 
     private var header: some View {
@@ -86,7 +85,7 @@ struct WelcomeView: View {
                     .padding(.horizontal, 2)
                     .background(Theme.cyan)
             }
-            .font(.system(size: 36, weight: .heavy, design: .rounded))
+            .font(.system(size: wordmarkSize, weight: .heavy, design: .rounded))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("PolyQuiz")
             .accessibilityAddTraits(.isHeader)
@@ -103,7 +102,6 @@ struct WelcomeView: View {
 private struct SignUpForm: View {
     @Bindable var viewModel: SignUpViewModel
     @Environment(SessionStore.self) private var session
-    let onLogInTapped: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -144,6 +142,10 @@ private struct SignUpForm: View {
                 }
             }
 
+            TermsAgreement(isAccepted: $viewModel.hasAcceptedTerms,
+                           error: viewModel.termsError,
+                           onRead: { viewModel.isTermsShown = true })
+
             Button {
                 Task { await viewModel.createAccount(using: session) }
             } label: {
@@ -151,8 +153,9 @@ private struct SignUpForm: View {
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(viewModel.isLoading)
-
-            SwitchModeLink(text: "Already have an account? **Log In**", action: onLogInTapped)
+        }
+        .sheet(isPresented: $viewModel.isTermsShown) {
+            TermsView(onAgree: viewModel.agreeToTerms)
         }
     }
 
@@ -187,6 +190,8 @@ private struct LogInForm: View {
                 Button("Forgot password?", action: onForgotPassword)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Color.navyLink)
+                    .frame(minHeight: 44)                  // HIG: at least 44 pt to tap
+                    .contentShape(.rect)
             }
 
             Button {
@@ -197,32 +202,105 @@ private struct LogInForm: View {
             .buttonStyle(PrimaryButtonStyle())
             .disabled(viewModel.isLoading)
 
-            #if DEBUG
-            demoAccounts
-            #endif
             // No "New here? Sign Up" link: the Sign Up tab at the top already does this (DC-22).
         }
     }
+}
 
-    /// Quick-fill buttons for the test accounts (debug builds only).
-    private var demoAccounts: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Demo accounts")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { demoChips }
-                VStack(alignment: .leading, spacing: 8) { demoChips }
+// MARK: - Terms of Service
+
+/// "☐ I agree to the Terms of Service" under the Sign Up form. The link opens the full terms.
+private struct TermsAgreement: View {
+    @Binding var isAccepted: Bool
+    let error: String?
+    let onRead: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Button {
+                    isAccepted.toggle()
+                } label: {
+                    Image(systemName: isAccepted ? "checkmark.square.fill" : "square")
+                        .font(.title3)
+                        .foregroundStyle(isAccepted ? Color.navyLink : (error == nil ? Theme.ink : Theme.danger))
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)   // HIG: 44 pt to tap
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("I agree to the Terms of Service")
+                .accessibilityValue(isAccepted ? "Checked" : "Not checked")
+                .accessibilityAddTraits(.isToggle)
+
+                // The words "Terms of Service" are a link that opens the terms (handled below).
+                Text("I agree to the **[Terms of Service](polyquiz://terms)** and the privacy rules in them.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.ink)
+                    .tint(Color.navyLink)
+                    .environment(\.openURL, OpenURLAction { _ in
+                        onRead()
+                        return .handled
+                    })
+            }
+            .animation(.snappy, value: isAccepted)
+
+            if let error {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(Theme.danger)
             }
         }
+        .animation(.snappy, value: error)
     }
+}
 
-    @ViewBuilder private var demoChips: some View {
-        ForEach(DemoAccount.all) { account in
-            ChipButton(title: account.label, isSelected: viewModel.email == account.email) {
-                viewModel.fill(with: account)
+/// The full Terms of Service, shown as a sheet from Sign Up. "I Agree" ticks the box.
+struct TermsView: View {
+    var onAgree: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("Last updated \(TermsOfService.lastUpdated)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    ForEach(TermsOfService.sections) { section in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(section.title)
+                                .font(.headline)
+                                .foregroundStyle(Theme.ink)
+                                .accessibilityAddTraits(.isHeader)
+                            Text(section.text)
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.ink.opacity(0.85))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: 640, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
-            .accessibilityHint("Fills in the \(account.label) test account")
+            .background(Theme.background)
+            .navigationTitle("Terms of Service")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if let onAgree {
+                    Button("I Agree", action: onAgree)
+                        .buttonStyle(PrimaryButtonStyle())
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: 640)
+                        .background(.bar)
+                }
+            }
         }
     }
 }
@@ -304,6 +382,8 @@ struct ForgotPasswordView: View {
                 }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.navyLink)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
             }
         }
     }
@@ -401,20 +481,23 @@ struct EmailField: View {
     }
 }
 
-private struct SwitchModeLink: View {
-    let text: LocalizedStringKey
-    let action: () -> Void
+// MARK: - Auth building blocks
+
+/// A row that becomes a column at the largest (accessibility) text sizes, so words are not broken into
+/// pieces like "Decem-ber" (HIG: Dynamic Type — change the layout when text gets very large).
+struct AdaptiveStack<Content: View>: View {
+    var spacing: CGFloat = 12
+    @ViewBuilder var content: Content
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        Button(action: action) {
-            Text(text).foregroundStyle(Color.navyLink)
-        }
-        .font(.subheadline)
-        .frame(maxWidth: .infinity)
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: spacing))
+        layout { content }
+            .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)
     }
 }
-
-// MARK: - Auth building blocks
 
 /// Which tab of the Sign Up / Log In switch is selected.
 enum AuthMode: String, CaseIterable, Identifiable {
@@ -487,6 +570,8 @@ struct PasswordField: View {
             } label: {
                 Image(systemName: isVisible ? "eye.slash" : "eye")
                     .foregroundStyle(.secondary)
+                    .frame(minWidth: 44, minHeight: 44)   // HIG: at least 44 × 44 pt; grows with large text
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isVisible ? "Hide password" : "Show password")
@@ -542,6 +627,8 @@ struct ChipButton: View {
                 .foregroundStyle(isSelected ? Color(.systemBackground) : Theme.ink)
                 .background(isSelected ? Theme.ink : Theme.surface, in: .capsule)
                 .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+                .padding(.vertical, 5)                 // 34 pt chip + 10 pt = 44 pt to tap (HIG)
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -675,9 +762,13 @@ extension View {
                     .frame(maxWidth: 480)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .onTapGesture { banner.wrappedValue = nil }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint("Double-tap to close")
                     .task(id: current) {
                         AccessibilityNotification.Announcement(current.title).post()
-                        try? await Task.sleep(for: .seconds(4))
+                        // If the task is cancelled (e.g. during a screen change), keep the banner
+                        // instead of hiding it at once; it restarts when the view shows again.
+                        guard (try? await Task.sleep(for: .seconds(4))) != nil else { return }
                         banner.wrappedValue = nil
                     }
             }
@@ -737,6 +828,9 @@ private struct PressableButtonBody: View {
         configuration.label
             .font(.headline)
             .foregroundStyle(textColor)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)                 // room for two lines at large text sizes
             .frame(maxWidth: .infinity, minHeight: 52)
             .background(fill, in: .rect(cornerRadius: Theme.radius))
             .overlay(

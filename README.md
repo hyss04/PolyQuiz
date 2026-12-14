@@ -19,25 +19,24 @@ Code: `PolyQuiz/Features/Yusuf-202305253/`.
 
 | Area | Screens |
 |------|---------|
-| Registration & Login | Sign Up (name, email, password + confirm, role), Log In, field errors, wrong password, Forgot password + "Check your inbox", "Waiting for admin approval" for Quiz Creator / Challenge Host (with "Continue as Player"). The user stays logged in between launches. |
+| Registration & Login | Sign Up (name, email, password + confirm, role, **agree to the Terms of Service** — required, readable again from Settings), Log In, field errors, wrong password, Forgot password + "Check your inbox", "Waiting for admin approval" for Quiz Creator / Challenge Host (with "Continue as Player"). The user stays logged in between launches. Admin accounts get an **Admin** tab in place of Ranks (placeholder until Feature 10). |
 | Home | Greeting, daily challenge with a day streak, Join / Create Room, categories, live tournaments (empty until Feature 9), bell with an unread dot, avatar. |
-| Profile | Photo, stats (games played, win rate, average score, streaks, questions, accuracy), milestone badges, Share my progress, quiz history → All Games (search, filters, grouped by month) → Game Review, My Progress (Swift Charts: week / month / all-time, by category, activity calendar), My Mistakes (every wrong answer by category, To fix / All), weekly goal ring, Notifications (All / Unread, swipe to delete, read all). Everything updates live from Firestore. |
-| Account | Edit Profile (photo, username, favourite categories, language; asks before discarding changes), Settings (email verification, change email, daily reminder + time, weekly goal, language, "Show my stats to other players"), Change Password, Delete account. |
+| Profile | Photo, stats (games played, win rate, average score, streaks, questions, accuracy), milestone badges, Share my progress, quiz history → All Games (search, filters, grouped by month) → Game Review, My Progress (Swift Charts: week / month / all-time, by category, activity calendar), My Mistakes (every wrong answer by category, To fix / All), weekly goal ring, Monthly Recap ("Your December": games, accuracy, days played, strongest category, best game, change since last month, share image), Notifications (All / Unread, swipe to delete, read all). Everything updates live from Firestore. |
+| Account | Settings (gear on Profile) opens Edit Profile (photo, username, favourite categories; asks before discarding changes) and Notifications, plus email verification, change email, daily reminder + time, weekly goal, Dark mode (Automatic / Light / Dark), "Show my stats to other players", Change Password, Delete account. |
 | Public profile | Read-only profile of any player (photo, name, role, favourites, stats, badges; never the email). Open it with `PublicProfileView(userID:)` from the leaderboard or rooms; "How others see you" on Profile shows your own. |
 | Daily reminder | Local notification at the time chosen in Settings, only on days you haven't played yet, naming today's challenge and your streak. |
 | Home Screen widget | `PolyQuizWidget` (small and medium): day streak and today's challenge category. |
 
-### Demo accounts (debug builds)
+### Accounts and test data
 
-The Log In screen shows **Demo accounts** chips. The first time a chip is used the account is created in Firebase,
-and demo accounts get sample games and notifications so every screen has data.
+Create an account with **Sign Up** (the Terms of Service must be accepted first; the date is saved as
+`termsAcceptedAt` on the user's document). There are no built-in demo accounts or passwords in the app.
+For testing, debug builds give accounts with an `@polyquiz.test` email address 10 sample games and 6 notifications the
+first time their Profile opens, so every screen has data (these addresses can't receive email, so no verification
+email is sent to them).
 
-| Role | Email | Password |
-|------|-------|----------|
-| Player | `player@polyquiz.test` | `Player123` |
-| Quiz Creator | `creator@polyquiz.test` | `Creator123` |
-| Challenge Host | `host@polyquiz.test` | `Host1234` |
-| Admin | `admin@polyquiz.test` | `Admin123` |
+**Admin accounts:** nobody can sign up as Admin. To make someone an admin, open their `users/{uid}` document in the
+Firebase console (Firestore → Data) and set `userRole` to `Admin`.
 
 ### Architecture (MVVM)
 
@@ -45,7 +44,7 @@ and demo accounts get sample games and notifications so every screen has data.
 - **ViewModels** (`ViewModels/`, `@Observable`): one per screen — `SignUpViewModel`, `LogInViewModel`,
   `ForgotPasswordViewModel`, `HomeViewModel`, `ProfileViewModel`, `EditProfileViewModel`, `ProgressViewModel`,
   `NotificationsViewModel`, `SettingsViewModel`, `ChangePasswordViewModel`, `PhotoCropViewModel`, `HistoryViewModel`,
-  `MistakesViewModel`; pure helpers `ActivityCalendar` and `WeeklyGoal` (`ActivityGoalModels.swift`).
+  `MistakesViewModel`; pure helpers `ActivityCalendar` and `WeeklyGoal` (`ActivityGoalModels.swift`) and `MonthlyRecap`.
 - **Services:** `SessionStore` (the logged-in user for the whole app, Firebase Auth), `ProfileService` (Firestore
   results and notifications), `CloudinaryUploader` (profile pictures), `ReminderService` (daily reminder,
   `UserNotifications`), `WidgetBridge` (sends the streak to the widget), `PublicProfileViewModel` + `PublicStatsSync`.
@@ -70,22 +69,42 @@ Other screens read the logged-in user with `@Environment(SessionStore.self) var 
   512 × 512 on the phone and uploaded with **one `URLSession` request** to an *unsigned* upload preset, so there is
   **no extra library** and **no API secret in the app**; only the picture's web address is stored in Firestore.
   Small versions are requested with Cloudinary's URL options (`c_fill,g_face,w_…`).
-- **On the device (UserDefaults / `@AppStorage`)** — app language, reminder on/off and time, weekly goal. The widget's copy of the streak and
+- **Security rules (Firestore)** — anyone logged in can read `users/{uid}` (for public profiles). Only the owner can
+  write it, and they cannot change their own `userRole` or `status` (except "Continue as Player" → Player + approved);
+  a new account must be a Player (approved) or a Quiz Creator / Challenge Host (pending), never Admin. An Admin can
+  update any user (to approve accounts) and add notifications for any user. `results` and `notifications` are owner-only.
+  Other features add rules for their own collections in the same file.
+- **On the device (UserDefaults / `@AppStorage`)** — reminder on/off and time, weekly goal, dark mode choice. The widget's copy of the streak and
   today's category lives in the App Group's UserDefaults and is cleared on log out.
+
+### Apple Human Interface Guidelines
+
+- **Standard iOS parts** where they fit: `NavigationStack`, `TabView`, `Form` (Edit Profile, Settings), `List`
+  (All Games, Notifications, My Mistakes), `Menu`, `ShareLink`, `PhotosPicker`, system alerts and confirmation dialogs
+  for anything that deletes or discards.
+- **Touch targets** are at least 44 × 44 pt (icon buttons, chips, text links).
+- **Dynamic Type:** all text uses text styles, and the two big numbers (wordmark, recap) use `@ScaledMetric`. At the
+  largest accessibility sizes, rows turn into columns (`AdaptiveStack`), grids get wider tiles and Home's header drops
+  its second line, so words are never broken into pieces.
+- **VoiceOver:** icon-only buttons have labels ("Notifications", "Show password", "Clear search"…), cards are read as
+  one element, decorative icons are hidden, headers are marked as headers.
+- **Light and dark mode** everywhere (`Color.navyLink` switches navy ↔ cyan for contrast on black), plus a **Dark mode**
+  setting (Automatic / Light / Dark) applied to the app's windows, so the status bar stays readable.
+- **iPhone and iPad:** forms keep a readable width on iPad and the Profile uses two columns.
 
 ### Tests
 
-`PolyQuizTests/` uses Swift Testing (83 tests): email / password validation, Sign Up and Change Password rules,
+`PolyQuizTests/` uses Swift Testing (95 tests): email / password validation, Sign Up and Change Password rules,
 profile stats, streaks and badges, All Games filters and month groups, My Progress bars and categories, notification
 filter and read-all, daily streak and category, photo crop maths, Cloudinary image addresses, the share image, and
 Edit Profile (fake uploader, discard check), reminder planning, public profile stats and the widget's day rollover, mistakes (fixed / repeated), the activity
-calendar grid, weekly goal counting and the private stats version — no network needed.
+calendar grid, weekly goal counting, the private stats version, the monthly recap (month filter, comparison, days in a row, strongest category), the dark mode setting and the Terms of Service check — no network needed.
 
 ### Known limits
 
 - Deleting an account removes its Firestore data and login, but not its Cloudinary picture (that needs the
   API secret, which the app must not contain).
-- The Arabic language choice is saved but the translation is not added yet.
+- The app is in English only (the language option from the Figma was removed).
 - Practice, Rooms and Ranks tabs show placeholders until their owners' screens are merged.
 - The widget uses an App Group. The simulator needs nothing extra; on a real iPhone the signing team must have the
   App Group `group.Polytechnic.PolyQuiz` (Signing & Capabilities in Xcode).

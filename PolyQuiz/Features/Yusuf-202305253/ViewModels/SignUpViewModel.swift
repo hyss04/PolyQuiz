@@ -39,12 +39,16 @@ final class SignUpViewModel {
     var isPasswordVisible = false
     var isConfirmPasswordVisible = false
     var role: UserRole = .Player
+    /// The "I agree to the Terms of Service" box. An account can't be created without it.
+    var hasAcceptedTerms = false { didSet { if hasAcceptedTerms { termsError = nil } } }
+    var isTermsShown = false
 
     // Errors shown under each field (nil = no error).
     var fullNameError: String?
     var emailError: String?
     var passwordError: String?
     var confirmPasswordError: String?
+    var termsError: String?
 
     var banner: Banner?
     var isLoading = false
@@ -65,10 +69,18 @@ final class SignUpViewModel {
             confirmPasswordError = nil
         }
 
+        termsError = hasAcceptedTerms ? nil : "Agree to the Terms of Service to create an account"
+
         let isValid = fullNameError == nil && emailError == nil && passwordError == nil
-            && confirmPasswordError == nil
+            && confirmPasswordError == nil && termsError == nil
         banner = isValid ? nil : .fixFields
         return isValid
+    }
+
+    /// "I Agree" on the Terms screen: ticks the box and closes the screen.
+    func agreeToTerms() {
+        hasAcceptedTerms = true
+        isTermsShown = false
     }
 
     /// Creates the account. On success the session changes and ContentView

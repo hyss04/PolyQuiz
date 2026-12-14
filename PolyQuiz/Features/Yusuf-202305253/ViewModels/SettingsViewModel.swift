@@ -27,11 +27,13 @@ final class SettingsViewModel {
             if reminderTime != oldValue { Task { await remindersChanged() } }
         }
     }
+    /// Light / dark mode for the whole app. `ContentView` reads the same key with `@AppStorage`,
+    /// so changing it here switches every screen straight away.
+    var appearance: AppAppearance {
+        didSet { UserDefaults.standard.set(appearance.rawValue, forKey: AppPreferences.appearanceKey) }
+    }
     /// The player said no to notifications in iOS: show how to turn them on.
     private(set) var notificationsDenied = false
-    var language: AppLanguage {
-        didSet { UserDefaults.standard.set(language.rawValue, forKey: AppPreferences.languageKey) }
-    }
     var banner: Banner?
 
     /// Games per week to aim for (0 = off). Profile reads the same key with @AppStorage.
@@ -69,19 +71,11 @@ final class SettingsViewModel {
 
     init() {
         weeklyGoal = UserDefaults.standard.integer(forKey: WeeklyGoal.key)
+        appearance = AppAppearance.saved()
         let defaults = UserDefaults.standard
         notificationsOn = defaults.object(forKey: AppPreferences.notificationsKey) as? Bool ?? true
         let time = ReminderService.shared.time
         reminderTime = Calendar.current.date(bySettingHour: time.hour, minute: time.minute, second: 0, of: .now) ?? .now
-        language = defaults.string(forKey: AppPreferences.languageKey)
-            .flatMap(AppLanguage.init(rawValue:)) ?? .english
-    }
-
-    /// Re-reads the language in case Edit Profile changed it.
-    func refresh() {
-        let saved = UserDefaults.standard.string(forKey: AppPreferences.languageKey)
-            .flatMap(AppLanguage.init(rawValue:)) ?? .english
-        if saved != language { language = saved }
     }
 
     /// Switch or time changed: ask for permission if needed, then plan the reminders again.

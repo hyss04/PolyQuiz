@@ -24,6 +24,7 @@ enum ProfileRoute: Hashable {
     case notifications
     case publicProfile(String)      // user id
     case mistakes
+    case recap
 }
 
 // MARK: - Profile
@@ -71,30 +72,18 @@ struct ProfileView: View {
         }
     }
 
+    /// Only a gear: Edit Profile and Notifications are inside Settings.
     private var header: some View {
         HeaderBand(title: "Profile") {
-            NavigationLink(value: ProfileRoute.notifications) {
-                Image(systemName: "bell")
+            EmptyView()
+        } trailing: {
+            NavigationLink(value: ProfileRoute.settings) {
+                Image(systemName: "gearshape")
                     .font(.title3)
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
             }
-            .accessibilityLabel("Notifications")
-        } trailing: {
-            HStack(spacing: 0) {
-                NavigationLink(value: ProfileRoute.settings) {
-                    Image(systemName: "gearshape")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
-                }
-                .accessibilityLabel("Settings")
-
-                NavigationLink("Edit", value: ProfileRoute.editProfile)
-                    .font(.headline)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .padding(.horizontal, 6)
-            }
+            .accessibilityLabel("Settings")
         }
     }
 
@@ -177,6 +166,13 @@ struct ProfileView: View {
                 }
             }
 
+            if profile.gamesPlayed > 0 {
+                NavigationLink(value: ProfileRoute.recap) {
+                    MonthlyRecapCard(recap: MonthlyRecap.make(for: .now, results: profile.results))
+                }
+                .buttonStyle(.plain)
+            }
+
             if let user = session.user, profile.gamesPlayed > 0 {
                 ShareLink(item: ShareableProgress(card: progressCard(for: user)),
                           preview: SharePreview("My PolyQuiz progress", image: Image(.logo))) {
@@ -214,6 +210,8 @@ struct ProfileView: View {
                 NavigationLink("View progress", value: ProfileRoute.progress)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.navyLink)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
             }
 
             if !profile.hasLoaded {
@@ -231,11 +229,12 @@ struct ProfileView: View {
                     }
                 }
 
-                HStack(spacing: 8) {
+                AdaptiveStack(spacing: 8) {
                     NavigationLink(value: ProfileRoute.history) {
                         Label("All \(profile.gamesPlayed) games", systemImage: "list.bullet")
+                            .frame(minHeight: 44)
                     }
-                    Spacer()
+                    Spacer(minLength: 0)
                     NavigationLink(value: ProfileRoute.mistakes) {
                         Label(mistakesTitle, systemImage: "xmark.circle")
                     }
@@ -257,7 +256,11 @@ struct ProfileView: View {
         switch route {
         case .editProfile:
             if let user = session.user {
-                EditProfileView(user: user) { profile.banner = .profileSaved }
+                EditProfileView(user: user) {
+                    // Opened from Settings: go back to the Profile so the "saved" banner shows.
+                    path.removeAll()
+                    profile.banner = .profileSaved
+                }
             }
         case .settings:
             SettingsView(viewModel: settings)
@@ -275,6 +278,8 @@ struct ProfileView: View {
             PublicProfileView(userID: userID)
         case .mistakes:
             MistakesView(profile: profile, onPractice: onPlay)
+        case .recap:
+            MonthlyRecapView(profile: profile, onPractice: onPlay)
         }
     }
 }
@@ -312,7 +317,7 @@ private struct EmptyHistoryCard: View {
 
 // MARK: - Edit Profile
 
-/// Figma 2:452 — change profile picture, username, favourite categories and app language.
+/// Figma 2:452 — change profile picture, username and favourite categories (no language option: the app is English only).
 /// Built as a `Form` (the brief asks for Form/List for forms), styled with the PolyQuiz colours.
 struct EditProfileView: View {
     let onSaved: () -> Void
@@ -361,15 +366,6 @@ struct EditProfileView: View {
                     .padding(.vertical, 6)
                 }
 
-                Section("App language") {
-                    Picker("App language", selection: $viewModel.language) {
-                        ForEach(AppLanguage.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                }
-
                 Section {
                     VStack(spacing: 16) {
                         Button {
@@ -377,7 +373,6 @@ struct EditProfileView: View {
                             Task {
                                 if await viewModel.save(using: session) {
                                     onSaved()
-                                    dismiss()
                                 }
                             }
                         } label: {
@@ -412,7 +407,7 @@ struct EditProfileView: View {
             Button("Discard changes", role: .destructive) { dismiss() }
             Button("Keep editing", role: .cancel) {}
         } message: {
-            Text("Your new name, categories, language or photo haven't been saved.")
+            Text("Your new name, categories or photo haven't been saved.")
         }
     }
 
@@ -570,6 +565,7 @@ struct SettingsView: View {
     @Bindable var viewModel: SettingsViewModel
     @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
+    @State private var isTermsShown = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -590,6 +586,13 @@ struct SettingsView: View {
                     }
                     .padding(.vertical, 4)
                     .accessibilityElement(children: .combine)
+
+                    NavigationLink(value: ProfileRoute.editProfile) {
+                        Label("Edit profile", systemImage: "pencil")
+                    }
+                    NavigationLink(value: ProfileRoute.notifications) {
+                        Label("Notifications", systemImage: "bell")
+                    }
 
                     LabeledContent("Email") {
                         Text(session.user?.email ?? "")
@@ -634,12 +637,13 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.menu)
 
-                    Picker(selection: $viewModel.language) {
-                        ForEach(AppLanguage.allCases) { Text($0.rawValue).tag($0) }
+                    Picker(selection: $viewModel.appearance) {
+                        ForEach(AppAppearance.allCases) { Label($0.rawValue, systemImage: $0.icon).tag($0) }
                     } label: {
-                        Label("Language", systemImage: "globe")
+                        Label("Dark mode", systemImage: "circle.lefthalf.filled")
                     }
                     .pickerStyle(.menu)
+                    .accessibilityHint("Light, Dark, or Automatic to match your iPhone")
                 } header: {
                     Text("Preferences")
                 } footer: {
@@ -647,7 +651,7 @@ struct SettingsView: View {
                         Text("Notifications are turned off for PolyQuiz in the iOS Settings app.")
                             .foregroundStyle(Theme.danger)
                     } else {
-                        Text("A reminder to keep your streak, only on days you haven't played yet. Saved on this device.")
+                        Text("A reminder to keep your streak, only on days you haven't played yet. Dark mode: Automatic follows your iPhone. Saved on this device.")
                     }
                 }
 
@@ -668,6 +672,15 @@ struct SettingsView: View {
                     Text(viewModel.statsPublic
                          ? "Other players can see your games, win rate, scores and streak on your public profile. Your email is never shown."
                          : "Other players only see your name, photo, favourites and badges.")
+                }
+
+                Section("About") {
+                    Button {
+                        isTermsShown = true
+                    } label: {
+                        Label("Terms of Service", systemImage: "doc.text")
+                    }
+                    .foregroundStyle(Theme.ink)
                 }
 
                 Section {
@@ -694,10 +707,10 @@ struct SettingsView: View {
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
             .bannerOverlay($viewModel.banner)
+            .sheet(isPresented: $isTermsShown) { TermsView() }
         }
         .background(Theme.background)
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { viewModel.refresh() }
         .task {
             await session.refreshEmailStatus()
             await viewModel.checkPermission()
@@ -997,6 +1010,8 @@ struct HistoryView: View {
                 if !viewModel.searchText.isEmpty {
                     Button { viewModel.searchText = "" } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Clear search")
@@ -1027,6 +1042,8 @@ struct HistoryView: View {
                             .foregroundStyle(viewModel.category == nil ? Theme.ink : Color(.systemBackground))
                             .background(viewModel.category == nil ? Theme.surface : Theme.ink, in: .capsule)
                             .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+                            .padding(.vertical, 5)         // 44 pt to tap (HIG)
+                            .contentShape(.rect)
                     }
                     .accessibilityLabel("Category filter")
                     .accessibilityValue(viewModel.category ?? "All categories")
@@ -1047,6 +1064,8 @@ struct HistoryView: View {
             Button("Clear filters") { viewModel.clearFilters() }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Color.navyLink)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 32)
@@ -1638,7 +1657,7 @@ private struct WeeklyGoalCard: View {
 
     var body: some View {
         let fraction = WeeklyGoal.fraction(played: played, goal: goal)
-        HStack(spacing: 14) {
+        AdaptiveStack(spacing: 14) {
             ZStack {
                 Circle().stroke(Theme.muted, lineWidth: 7)
                 Circle()
@@ -1668,6 +1687,349 @@ private struct WeeklyGoalCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Weekly goal")
         .accessibilityValue("\(played) of \(goal) games. \(WeeklyGoal.message(played: played, goal: goal))")
+    }
+}
+
+// MARK: - Monthly recap
+
+/// "Your December" on the Profile: this month's games and accuracy, compared with last month.
+private struct MonthlyRecapCard: View {
+    let recap: MonthlyRecap
+
+    var body: some View {
+        AdaptiveStack(spacing: 14) {
+            Image(systemName: "calendar.badge.checkmark")
+                .font(.title2)
+                .foregroundStyle(.black)
+                .frame(width: 52, height: 52)
+                .background(Theme.cyan, in: .circle)
+                .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Your \(recap.monthName())")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Theme.ink)
+                Text(recap.games == 0
+                     ? "No games yet this month"
+                     : "\(recap.games) \(recap.games == 1 ? "game" : "games") · \(recap.accuracyText) accuracy")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let change = recap.gamesChangeText ?? recap.accuracyChangeText {
+                    Text("\(change) vs \(recap.previousMonthName())")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.navyLink)
+                }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .padding(12)
+        .pqCard(shadow: false)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens your monthly recap")
+    }
+}
+
+/// The full recap of one month, with arrows to look at earlier months and a Share button.
+struct MonthlyRecapView: View {
+    let profile: ProfileViewModel
+    var onPractice: () -> Void = {}
+    @Environment(SessionStore.self) private var session
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .largeTitle) private var bigNumberSize: CGFloat = 48
+    @State private var month = Date.now
+
+    var body: some View {
+        let recap = MonthlyRecap.make(for: month, results: profile.results)
+        let months = MonthlyRecap.months(with: profile.results)
+
+        VStack(spacing: 0) {
+            HeaderBand(title: "Monthly Recap", onBack: { dismiss() })
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    monthSwitcher(recap: recap, months: months)
+                    hero(recap)
+
+                    if recap.games == 0 {
+                        Button("Play a game", action: onPractice)
+                            .buttonStyle(PrimaryButtonStyle())
+                    } else {
+                        numbers(recap)
+                        highlights(recap)
+                        comparison(recap)
+                        if let user = session.user {
+                            ShareLink(item: ShareableRecap(card: shareData(recap, name: user.name)),
+                                      preview: SharePreview("My PolyQuiz \(recap.monthName())", image: Image(.logo))) {
+                                Label("Share my recap", systemImage: "square.and.arrow.up")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Color.navyLink)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                        }
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: 600)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .background(Theme.background)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    /// "‹ December 2026 ›" — only months that have games (plus this month).
+    private func monthSwitcher(recap: MonthlyRecap, months: [Date]) -> some View {
+        let index = months.firstIndex(of: recap.month) ?? 0
+        return HStack {
+            Button { month = months[index + 1] } label: {
+                Image(systemName: "chevron.left").frame(width: 44, height: 44)
+            }
+            .disabled(index + 1 >= months.count)
+            .accessibilityLabel("Earlier month")
+            Spacer()
+            Text(recap.month.formatted(.dateTime.month(.wide).year()))
+                .font(.headline)
+                .contentTransition(.numericText())
+            Spacer()
+            Button { month = months[index - 1] } label: {
+                Image(systemName: "chevron.right").frame(width: 44, height: 44)
+            }
+            .disabled(index == 0)
+            .accessibilityLabel("Later month")
+        }
+        .foregroundStyle(Theme.ink)
+        .buttonStyle(.plain)
+        .animation(.snappy, value: recap.month)
+    }
+
+    /// Navy card with the big number, like the share image.
+    private func hero(_ recap: MonthlyRecap) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("YOUR \(recap.monthName().uppercased())")
+                .font(.caption.weight(.heavy))
+                .foregroundStyle(Theme.cyan)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(recap.games)")
+                    .font(.system(size: bigNumberSize, weight: .heavy, design: .rounded))
+                    .contentTransition(.numericText())
+                Text(recap.games == 1 ? "game played" : "games played")
+                    .font(.headline)
+            }
+            .foregroundStyle(.white)
+            Text(recap.headline)
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.85))
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.navy, in: .rect(cornerRadius: Theme.radius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.ink, lineWidth: Theme.border))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func numbers(_ recap: MonthlyRecap) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 160 : 96),
+                                     spacing: 10)],
+                  spacing: 10) {
+            StatTile(value: recap.accuracyText, label: "Accuracy")
+            StatTile(value: recap.winRateText, label: "Win rate")
+            StatTile(value: "\(recap.activeDays)", label: recap.activeDays == 1 ? "Day played" : "Days played")
+            StatTile(value: ProfileViewModel.daysText(recap.longestRun), label: "Days in a row")
+            StatTile(value: "\(recap.questions)", label: "Questions")
+            StatTile(value: "\(recap.correct)", label: "Correct")
+        }
+    }
+
+    private func highlights(_ recap: MonthlyRecap) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Highlights")
+                .font(.title3.bold())
+                .foregroundStyle(Theme.ink)
+            VStack(spacing: 0) {
+                highlightRow(icon: "star", title: "Strongest category",
+                             value: recap.bestCategory ?? "Play 2 games in a category")
+                Divider()
+                highlightRow(icon: "repeat", title: "Most played", value: recap.mostPlayed ?? "–")
+                if let best = recap.bestGame {
+                    Divider()
+                    NavigationLink(value: ProfileRoute.review(best)) {
+                        HStack {
+                            highlightRow(icon: "trophy", title: "Best game",
+                                         value: "\(best.title) · \(best.score)/\(best.total)")
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens the game review")
+                }
+            }
+            .padding(.horizontal, 14)
+            .pqCard(shadow: false)
+        }
+    }
+
+    private func highlightRow(icon: String, title: String, value: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .foregroundStyle(Color.navyLink)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(value)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.ink)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func comparison(_ recap: MonthlyRecap) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Compared with \(recap.previousMonthName())")
+                .font(.title3.bold())
+                .foregroundStyle(Theme.ink)
+            if recap.previousGames == 0 {
+                Text("You didn't play in \(recap.previousMonthName()), so there is nothing to compare yet.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                AdaptiveStack(spacing: 10) {
+                    changeTile(text: recap.gamesChangeText ?? "–",
+                               detail: "\(recap.previousGames) → \(recap.games) games",
+                               isUp: recap.games >= recap.previousGames)
+                    if let accuracyChange = recap.accuracyChangeText, let now = recap.accuracy,
+                       let before = recap.previousAccuracy {
+                        changeTile(text: accuracyChange,
+                                   detail: "\(Int((before * 100).rounded()))% → \(Int((now * 100).rounded()))%",
+                                   isUp: now >= before)
+                    }
+                }
+            }
+        }
+    }
+
+    private func changeTile(text: String, detail: String, isUp: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(text, systemImage: isUp ? "arrow.up.right" : "arrow.down.right")
+                .font(.subheadline.bold())
+                .foregroundStyle(isUp ? Theme.success : Theme.danger)
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .pqCard(shadow: false)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func shareData(_ recap: MonthlyRecap, name: String) -> RecapCardData {
+        RecapCardData(name: name, month: recap.month.formatted(.dateTime.month(.wide).year()),
+                      games: "\(recap.games)", accuracy: recap.accuracyText,
+                      days: "\(recap.activeDays)", best: recap.bestCategory ?? recap.mostPlayed ?? "–",
+                      headline: recap.headline)
+    }
+}
+
+/// What the recap share image shows.
+struct RecapCardData: Sendable {
+    let name: String
+    let month: String
+    let games: String
+    let accuracy: String
+    let days: String
+    let best: String
+    let headline: String
+}
+
+/// The image people get from "Share my recap" (drawn with ImageRenderer, same style as Share my progress).
+struct RecapShareCard: View {
+    let data: RecapCardData
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(.logo)
+                    .resizable()
+                    .frame(width: 40, height: 40)
+                Text("PolyQuiz")
+                    .font(.title3.weight(.heavy))
+                    .foregroundStyle(.white)
+                Spacer()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(data.name)'s \(data.month)")
+                    .font(.title2.bold())
+                    .foregroundStyle(.white)
+                Text(data.headline)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            HStack(spacing: 10) {
+                cardStat(data.games, "Games")
+                cardStat(data.accuracy, "Accuracy")
+                cardStat(data.days, "Days played")
+            }
+            Text("Strongest: \(data.best)")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.cyan)
+        }
+        .padding(24)
+        .frame(width: 400)
+        .background(Theme.navy)
+        .overlay(alignment: .bottom) { Theme.cyan.frame(height: 6) }
+        .environment(\.colorScheme, .light)
+    }
+
+    private func cardStat(_ value: String, _ label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.headline)
+                .foregroundStyle(.black)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.black.opacity(0.7))
+        }
+        .frame(maxWidth: .infinity, minHeight: 56)
+        .background(.white, in: .rect(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.black, lineWidth: 2))
+    }
+}
+
+/// Shared as a PNG, drawn only when the share sheet asks for it.
+struct ShareableRecap: Transferable {
+    let card: RecapCardData
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .png) { item in
+            await item.pngData()
+        }
+    }
+
+    @MainActor
+    func pngData() -> Data {
+        let renderer = ImageRenderer(content: RecapShareCard(data: card))
+        renderer.scale = 3
+        return renderer.uiImage?.pngData() ?? Data()
     }
 }
 
@@ -1795,7 +2157,8 @@ private struct ActivityCalendarCard: View {
                         Image(systemName: "chevron.right").font(.caption2)
                     }
                     .foregroundStyle(Theme.ink)
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
                 }
             }
         }
@@ -1861,6 +2224,8 @@ struct MistakesView: View {
                             Button("Practice these", action: onPractice)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Color.navyLink)
+                                .frame(minHeight: 44)
+                                .contentShape(.rect)
                         }
                         .textCase(nil)
                         .padding(.horizontal, 4)

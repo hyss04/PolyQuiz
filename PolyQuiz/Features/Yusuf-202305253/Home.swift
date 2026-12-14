@@ -19,6 +19,7 @@ struct HomeView: View {
 
     @Environment(SessionStore.self) private var session
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var viewModel = HomeViewModel()
     @State private var path: [HomeRoute] = []
 
@@ -93,7 +94,9 @@ struct HomeView: View {
                     .font(.title3.bold())
                     .foregroundStyle(Theme.ink)
                     .accessibilityAddTraits(.isHeader)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 10)], spacing: 10) {
+                // Wider tiles at the largest text sizes so category names are not cut (HIG: Dynamic Type).
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 150 : 76),
+                                             spacing: 10)], spacing: 10) {
                     ForEach(QuizCategory.all, id: \.self) { category in
                         CategoryTile(title: category) { onOpen(.practice) }
                     }
@@ -118,6 +121,7 @@ private struct HomeHeader: View {
     let user: User
     let unreadCount: Int
     let onProfile: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -127,9 +131,12 @@ private struct HomeHeader: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .accessibilityAddTraits(.isHeader)
-                Text("Ready for a challenge?")
-                    .font(.subheadline)
-                    .opacity(0.85)
+                // At the largest text sizes the header would fill half the screen, so the extra line is left out.
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Text("Ready for a challenge?")
+                        .font(.subheadline)
+                        .opacity(0.85)
+                }
             }
             Spacer(minLength: 8)
 
@@ -175,6 +182,7 @@ private struct DailyChallengeCard: View {
     let subtitle: String
     let isDone: Bool
     let onPlay: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -193,7 +201,7 @@ private struct DailyChallengeCard: View {
 
             Button(isDone ? "Practice more" : "Play now", action: onPlay)
                 .buttonStyle(PrimaryButtonStyle())
-                .frame(maxWidth: 200)
+                .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 200)
                 .padding(.top, 4)
         }
         .padding(16)
@@ -236,7 +244,7 @@ private struct NoTournamentsCard: View {
     let onRooms: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
+        AdaptiveStack(spacing: 14) {
             Image(systemName: "trophy")
                 .font(.title3)
                 .foregroundStyle(Theme.ink)
@@ -257,8 +265,9 @@ private struct NoTournamentsCard: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 14)
-                .frame(minHeight: 36)
+                .frame(minHeight: 44)                  // HIG: at least 44 pt to tap
                 .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+                .contentShape(.capsule)
                 .buttonStyle(.plain)
         }
         .padding(14)

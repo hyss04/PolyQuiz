@@ -41,8 +41,31 @@ struct AuthValidationTests {
         #expect(form.confirmPasswordError == "Passwords don't match")
 
         form.confirmPassword = "Secret123"
+        form.hasAcceptedTerms = true
         #expect(form.validate() == true)
         #expect(form.banner == nil)
+    }
+
+    @Test func signUpNeedsTheTermsOfService() {
+        let form = SignUpViewModel()
+        form.fullName = "Yusuf"
+        form.email = "yusuf@polyquiz.test"
+        form.password = "Secret123"
+        form.confirmPassword = "Secret123"
+        #expect(form.validate() == false)
+        #expect(form.termsError == "Agree to the Terms of Service to create an account")
+
+        form.isTermsShown = true
+        form.agreeToTerms()                    // "I Agree" on the terms screen
+        #expect(form.hasAcceptedTerms)
+        #expect(form.termsError == nil)        // the error clears as soon as the box is ticked
+        #expect(form.isTermsShown == false)
+        #expect(form.validate() == true)
+    }
+
+    @Test func termsHaveContent() {
+        #expect(TermsOfService.sections.count >= 6)
+        #expect(TermsOfService.sections.allSatisfy { !$0.text.isEmpty })
     }
 
     @Test func errorClearsOnlyWhenTextChanges() {
@@ -57,7 +80,8 @@ struct AuthValidationTests {
     @Test func logInNeedsEmailAndPassword() {
         let form = LogInViewModel()
         #expect(form.validate() == false)
-        form.fill(with: DemoAccount.all[0])
+        form.email = "player@polyquiz.test"
+        form.password = "Secret123"
         #expect(form.validate() == true)
     }
 

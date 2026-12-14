@@ -19,6 +19,8 @@ struct User: Codable, Identifiable, Equatable {
     var status: AccountStatus
     var favouriteCategories: [String] = []
     var createdAt: Date = .now
+    /// When the user agreed to the Terms of Service at sign-up (nil for accounts made before 14 Dec 2026).
+    var termsAcceptedAt: Date? = nil
 
     /// First letter of the name, shown in the round avatar when there is no picture.
     var initial: String {

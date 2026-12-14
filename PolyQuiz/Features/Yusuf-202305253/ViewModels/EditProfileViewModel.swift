@@ -15,7 +15,6 @@ import SwiftUI
 final class EditProfileViewModel {
     var username: String { didSet { if username != oldValue { usernameError = nil } } }
     var favourites: Set<String>
-    var language: AppLanguage
 
     var usernameError: String?
     var banner: Banner?
@@ -41,7 +40,6 @@ final class EditProfileViewModel {
     // What the form started with, to know if anything changed.
     private let originalName: String
     private let originalFavourites: Set<String>
-    private let originalLanguage: AppLanguage
 
     /// Shows "Discard changes?" when leaving without saving.
     var isDiscardDialogShown = false
@@ -49,20 +47,15 @@ final class EditProfileViewModel {
     init(user: User, uploader: PhotoUploading = CloudinaryUploader()) {
         username = user.name
         favourites = Set(user.favouriteCategories)
-        let saved = UserDefaults.standard.string(forKey: AppPreferences.languageKey)
-        let startLanguage = saved.flatMap(AppLanguage.init(rawValue:)) ?? .english
-        language = startLanguage
         savedPhotoURL = user.PFP
         originalName = user.name
         originalFavourites = Set(user.favouriteCategories)
-        originalLanguage = startLanguage
         self.uploader = uploader
     }
 
     var hasChanges: Bool {
         username.trimmingCharacters(in: .whitespaces) != originalName
             || favourites != originalFavourites
-            || language != originalLanguage
             || newPhoto != nil
             || isPhotoRemoved
     }
@@ -157,9 +150,6 @@ final class EditProfileViewModel {
         guard validate(), !isSaving, let user = session.user else { return false }
         isSaving = true
         defer { isSaving = false }
-
-        // The language is a device preference, so it is kept on the phone, not in Firestore.
-        UserDefaults.standard.set(language.rawValue, forKey: AppPreferences.languageKey)
 
         // 1. The photo goes to Cloudinary first; only its web address is saved in Firestore.
         var photoURL = isPhotoRemoved ? nil : savedPhotoURL

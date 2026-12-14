@@ -13,6 +13,9 @@ struct ContentView: View {
     @State private var session = SessionStore()
     /// After "Back to Log In" on the pending screen, open the Log In tab instead of Sign Up.
     @State private var welcomeMode: AuthMode = .signUp
+    /// Light / dark mode from Settings (Automatic = follow the iPhone). Applies to every screen,
+    /// including Sign Up / Log In, sheets and alerts.
+    @AppStorage(AppPreferences.appearanceKey) private var appearance = AppAppearance.automatic.rawValue
 
     var body: some View {
         Group {
@@ -42,6 +45,28 @@ struct ContentView: View {
         }
         .environment(session)
         .animation(.default, value: session.state)
+        // Set on the window (not `.preferredColorScheme`) so the status bar keeps adapting to what is
+        // behind it: white over the navy headers, black over the light Sign Up screen.
+        .onChange(of: appearance, initial: true) { _, value in
+            AppAppearance(rawValue: value)?.apply()
+        }
+    }
+}
+
+extension AppAppearance {
+    var interfaceStyle: UIUserInterfaceStyle {
+        switch self {
+        case .automatic: .unspecified      // follow the iPhone
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    /// Applies the choice to every window of the app (sheets and alerts included).
+    @MainActor func apply() {
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows { window.overrideUserInterfaceStyle = interfaceStyle }
+        }
     }
 }
 
@@ -59,14 +84,15 @@ private struct LoadingView: View {
     }
 }
 
-/// The app after logging in: the five tabs from the Figma.
-/// Practice, Rooms and Ranks are TEMPORARY placeholders until their owners' screens are ready.
+/// The app after logging in: the five tabs from the Figma, with Admin in place of Ranks for Admin accounts.
+/// Practice, Rooms, Ranks and Admin are TEMPORARY placeholders until their owners' screens are ready.
 enum AppTab: Hashable {
-    case home, practice, rooms, ranks, profile
+    case home, practice, rooms, ranks, profile, admin
 }
 
 private struct MainTabView: View {
     @State private var selection: AppTab = .home
+    @Environment(SessionStore.self) private var session
 
     var body: some View {
         TabView(selection: $selection) {
@@ -79,8 +105,16 @@ private struct MainTabView: View {
             Tab("Rooms", systemImage: "door.left.hand.open", value: .rooms) {
                 ComingSoonView(title: "Rooms", owner: "Jaffar — Feature 3")
             }
-            Tab("Ranks", systemImage: "chart.bar", value: .ranks) {
-                ComingSoonView(title: "Ranks", owner: "Hussain — Feature 5")
+            // The iPhone tab bar fits 5 tabs, so admins get Admin in place of Ranks.
+            // Mohammed's Admin Question Review (Feature 10) goes here.
+            if session.user?.userRole == .Admin {
+                Tab("Admin", systemImage: "checkmark.shield", value: .admin) {
+                    ComingSoonView(title: "Admin", owner: "Mohammed — Feature 10")
+                }
+            } else {
+                Tab("Ranks", systemImage: "chart.bar", value: .ranks) {
+                    ComingSoonView(title: "Ranks", owner: "Hussain — Feature 5")
+                }
             }
             Tab("Profile", systemImage: "person", value: .profile) {
                 ProfileView(onPlay: { selection = .practice })
