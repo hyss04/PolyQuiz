@@ -5,10 +5,12 @@
 //  Created by Hussain Alaali on 29/11/2026.
 //
 //  Feature 9: Tournament Creation & Management (Jaffar Abdulrasool - 202300694)
-//  Sprint 2: all screens with sample data. Firebase comes in Sprint 3.
+//  Sprint 2: all screens with sample data.
+//  Sprint 3: tournaments are saved in Firestore and update live (see GameFirebase.swift).
 //
 
 import SwiftUI
+import FirebaseFirestore
 
 // MARK: - Model
 
@@ -49,6 +51,7 @@ struct Tournament: Identifiable, Codable, Hashable {
     var status: Status = .upcoming
     var playedRounds = 0
     var prize = "Winner badge + 500 XP"
+    var hostID = ""                    // Firebase user id of the Challenge Host
 
     enum Status: String, Codable {
         case draft = "Draft"
@@ -60,6 +63,10 @@ struct Tournament: Identifiable, Codable, Hashable {
     var isFull: Bool { players.count >= maxPlayers }
     var joinedProgress: Double { Double(players.count) / Double(max(maxPlayers, 1)) }
     var currentRoundNumber: Int { min(playedRounds + 1, rounds.count) }
+    /// Rounds that already have scores. Online, the live round counts as soon as one player finishes it.
+    var roundsWithScores: Int {
+        min(max(playedRounds, players.map(\.roundScores.count).max() ?? 0), rounds.count)
+    }
     var isLastRound: Bool { playedRounds + 1 >= rounds.count }
     var ranked: [TournamentPlayer] { players.sorted { $0.total > $1.total } }
 
@@ -78,6 +85,12 @@ struct Tournament: Identifiable, Codable, Hashable {
 
     func isJoined(_ name: String) -> Bool {
         players.contains { $0.name == name }
+    }
+
+    /// true when this player already saved a score for the round that is live now.
+    func hasPlayedCurrentRound(_ name: String) -> Bool {
+        guard let player = players.first(where: { $0.name == name }) else { return false }
+        return player.roundScores.count > playedRounds
     }
 
     /// Invite code with letters and numbers, e.g. "QZ-7K2P".
@@ -218,11 +231,55 @@ final class TournamentsViewModel {
     var tournaments: [Tournament]
     var path: [TournamentRoute] = []
     var pendingBanner: GameBanner?      // shown by the next screen that opens
-    let myName: String
+    var myName: String
+    var myID = ""                       // Firebase user id ("" = sample data)
+    var isLoading = false
+    var errorMessage: String?
+
+    @ObservationIgnored private var listener: ListenerRegistration?
+    @ObservationIgnored private let firebase = GameFirebase.shared
 
     init(tournaments: [Tournament], myName: String = "You") {
         self.tournaments = tournaments
         self.myName = myName
+    }
+
+    var isOnline: Bool { !myID.isEmpty }
+
+    // MARK: Live updates
+
+    /// Sprint 3: signs in, then keeps `tournaments` in step with Firestore.
+    /// Host mode shows only my tournaments; player mode shows every published one.
+    func connect(hostOnly: Bool) async {
+        guard GameFirebase.isAvailable, listener == nil else { return }
+        tournaments = []                    // no sample data while Firestore loads
+        isLoading = true
+        do {
+            let me = try await firebase.signIn()
+            myID = me.uid
+            myName = me.name
+            tournaments = []
+            listener = firebase.listenToTournaments { [weak self] all in
+                guard let self else { return }
+                self.tournaments = all.filter { hostOnly ? $0.hostID == me.uid : $0.status != .draft }
+                self.isLoading = false
+            }
+        } catch {
+            isLoading = false
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Runs a Firestore change; if it fails, the next screen shows a red banner.
+    private func save(_ work: @escaping () async throws -> Void) {
+        guard isOnline else { return }          // sample data: nothing to save
+        Task {
+            do {
+                try await work()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
     }
 
     func tournament(_ id: String) -> Tournament? {
@@ -247,9 +304,17 @@ final class TournamentsViewModel {
 
     func create(_ tournament: Tournament) {
         var tournament = tournament
-        // sample data: a few players join straight away so the host can start
-        tournament.players = ([myName] + ["Noor", "Khalid", "Maryam", "Faisal"])
-            .map { TournamentPlayer(name: $0) }
+        if isOnline {
+            // real players join with the code
+            tournament.hostID = myID
+            tournament.hostName = myName
+            tournament.players = []
+            save { [firebase] in _ = try await firebase.createTournament(tournament) }
+        } else {
+            // sample data: a few players join straight away so the host can start
+            tournament.players = ([myName] + ["Noor", "Khalid", "Maryam", "Faisal"])
+                .map { TournamentPlayer(name: $0) }
+        }
         tournaments.append(tournament)
         pendingBanner = GameBanner(title: "Tournament created",
                                    message: "Share the code so players can join!")
@@ -258,25 +323,41 @@ final class TournamentsViewModel {
 
     func save(_ tournament: Tournament) {
         update(tournament.id) { $0 = tournament }
+        save { [firebase] in try await firebase.saveTournament(tournament) }
         pendingBanner = GameBanner(title: "Changes saved")
         if !path.isEmpty { path.removeLast() }
     }
 
     func publish(_ id: String) {
         update(id) { $0.status = .upcoming }
+        save { [firebase] in try await firebase.setStatus(tournamentID: id, .upcoming) }
     }
 
     func start(_ id: String) {
         update(id) { $0.status = .live }
+        save { [firebase] in try await firebase.setStatus(tournamentID: id, .live) }
     }
 
-    /// Host ends the current round (sample data makes up the scores).
+    /// Host ends the current round. Online: players saved their own scores,
+    /// so only the round number and status change. Sample data makes up the scores.
     func nextRound(_ id: String) {
-        update(id) { $0.finishRound(myName: myName, myScore: nil) }
+        guard isOnline else {
+            update(id) { $0.finishRound(myName: myName, myScore: nil) }
+            return
+        }
+        update(id) { tournament in
+            tournament.playedRounds = min(tournament.playedRounds + 1, tournament.rounds.count)
+            tournament.status = tournament.playedRounds == tournament.rounds.count ? .finished : .live
+        }
+        guard let tournament = self.tournament(id) else { return }
+        save { [firebase] in
+            try await firebase.setStatus(tournamentID: id, tournament.status, playedRounds: tournament.playedRounds)
+        }
     }
 
     func cancel(_ id: String) {
         tournaments.removeAll { $0.id == id }
+        save { [firebase] in try await firebase.deleteTournament(id) }
         if !path.isEmpty { path.removeLast() }
     }
 
@@ -284,10 +365,12 @@ final class TournamentsViewModel {
 
     func join(_ id: String) {
         let me = myName
+        let myID = myID
         update(id) { tournament in
             guard !tournament.isJoined(me), !tournament.isFull else { return }
-            tournament.players.append(TournamentPlayer(name: me))
+            tournament.players.append(isOnline ? TournamentPlayer(id: myID, name: me) : TournamentPlayer(name: me))
         }
+        save { [firebase] in try await firebase.joinTournament(id) }
     }
 
     func leave(_ id: String) {
@@ -295,14 +378,28 @@ final class TournamentsViewModel {
         update(id) { tournament in
             tournament.players.removeAll { $0.name == me }
         }
+        save { [firebase, myID] in try await firebase.leaveTournament(id, uid: myID) }
     }
 
     /// Saves my result after playing a round with the Rooms game screens.
     func finishRound(_ id: String, results: [RoomPlayer]) {
         let scores = Dictionary(results.map { ($0.name, $0.score) }, uniquingKeysWith: { first, _ in first })
         let me = myName
-        update(id) { tournament in
-            tournament.finishRound(myName: me, myScore: scores[me], gameScores: scores)
+        guard isOnline else {
+            update(id) { tournament in
+                tournament.finishRound(myName: me, myScore: scores[me], gameScores: scores)
+            }
+            return
+        }
+        // Online: save only my score for the live round. The host moves to the next round.
+        guard let tournament = self.tournament(id),
+              let index = tournament.players.firstIndex(where: { $0.name == me }) else { return }
+        var roundScores = tournament.players[index].roundScores
+        while roundScores.count < tournament.playedRounds { roundScores.append(0) }   // missed rounds
+        roundScores = Array(roundScores.prefix(tournament.playedRounds)) + [scores[me] ?? 0]
+        update(id) { $0.players[index].roundScores = roundScores }
+        save { [firebase, myID] in
+            try await firebase.saveRoundScores(tournamentID: id, uid: myID, scores: roundScores)
         }
     }
 
@@ -310,8 +407,9 @@ final class TournamentsViewModel {
     func roundRoom(for tournament: Tournament) -> Room {
         let index = min(tournament.playedRounds, tournament.rounds.count - 1)
         let questions = tournament.rounds[index].quiz?.questionCount ?? 5
-        // the sample game shows you and up to 4 other players
-        let others = tournament.players.map(\.name).filter { $0 != myName }.prefix(4)
+        // sample data: the game shows you and up to 4 other players with made-up scores.
+        // Online: you play the round on your own; everyone's real score is in Standings.
+        let others = isOnline ? [] : tournament.players.map(\.name).filter { $0 != myName }.prefix(4)
         return Room(code: tournament.code,
                     hostName: tournament.hostName,
                     category: tournament.category,
@@ -752,7 +850,7 @@ struct ManageTournamentView: View {
             if let pending = viewModel.takeBanner() { banner = pending }
             if let tournament = viewModel.tournament(tournamentID) {
                 selectedTab = tournament.status == .finished ? tournament.rounds.count
-                                                            : max(tournament.playedRounds - 1, 0)
+                                                            : max(tournament.roundsWithScores - 1, 0)
             }
         }
     }
@@ -776,7 +874,7 @@ struct ManageTournamentView: View {
                                     ? tournament.joinedProgress : tournament.roundProgress)
                 }
 
-                if tournament.playedRounds > 0 {
+                if tournament.roundsWithScores > 0 {
                     scores(tournament)
                 } else {
                     playersPreview(tournament)
@@ -817,7 +915,7 @@ struct ManageTournamentView: View {
             GameSegmented(options: tabs, selection: $selectedTab) { index in
                 index == tournament.rounds.count ? "Overall" : "Round \(index + 1)"
             }
-            if let round, round >= tournament.playedRounds {
+            if let round, round >= tournament.roundsWithScores {
                 Text("Round \(round + 1) has not been played yet")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -1189,6 +1287,15 @@ struct TournamentDetailsView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private func waitingNote(_ text: String) -> some View {
+        Label(text, systemImage: "hourglass")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+            .pqCard()
+    }
+
     @ViewBuilder
     private func buttons(_ tournament: Tournament, joined: Bool) -> some View {
         VStack(spacing: 10) {
@@ -1201,9 +1308,19 @@ struct TournamentDetailsView: View {
 
             case .upcoming, .live, .draft:
                 if joined {
-                    Button("Play Round \(tournament.currentRoundNumber)") { playing = true }
-                        .buttonStyle(.gamePrimary)
-                    if tournament.playedRounds > 0 {
+                    if tournament.status == .live && !tournament.hasPlayedCurrentRound(viewModel.myName) {
+                        Button("Play Round \(tournament.currentRoundNumber)") { playing = true }
+                            .buttonStyle(.gamePrimary)
+                    } else if tournament.status == .live {
+                        waitingNote("Round \(tournament.currentRoundNumber) done. Waiting for the host to start the next round.")
+                    } else if viewModel.isOnline {
+                        waitingNote("The host will start the tournament soon.")
+                    } else {
+                        // sample data (previews): rounds can be played before the start
+                        Button("Play Round \(tournament.currentRoundNumber)") { playing = true }
+                            .buttonStyle(.gamePrimary)
+                    }
+                    if tournament.roundsWithScores > 0 {
                         Button("View Standings") { viewModel.path.append(.standings(tournamentID)) }
                             .buttonStyle(.gameSecondary)
                     }
@@ -1257,7 +1374,7 @@ struct TournamentStandingsView: View {
     }
 
     private func content(_ tournament: Tournament) -> some View {
-        let playedTabs = Array(0..<tournament.playedRounds) + [-1]
+        let playedTabs = Array(0..<tournament.roundsWithScores) + [-1]
         let round: Int? = selectedTab >= 0 ? selectedTab : nil
         let ranking = tournamentRanking(tournament, round: round)
 
@@ -1308,6 +1425,8 @@ struct TournamentStandingsView: View {
 
     private func infoText(_ tournament: Tournament) -> String {
         switch tournament.status {
+        case .live where viewModel.isOnline:
+            return "Round \(tournament.currentRoundNumber) is live · scores update as players finish"
         case .live:
             let time = String(format: "%02d:%02d", secondsToNextRound / 60, secondsToNextRound % 60)
             return "Round \(tournament.currentRoundNumber) starts in \(time)"
@@ -1453,9 +1572,20 @@ struct TournamentsFlowView: View {
                 case .host:   MyTournamentsView(viewModel: viewModel)
                 }
             }
+            .overlay {
+                if viewModel.isLoading { ProgressView("Loading tournaments...") }
+            }
             .navigationDestination(for: TournamentRoute.self) { route in
                 destination(for: route)
             }
+        }
+        .task { await viewModel.connect(hostOnly: mode == .host) }
+        .alert("Something went wrong",
+               isPresented: Binding(get: { viewModel.errorMessage != nil },
+                                    set: { if !$0 { viewModel.errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(viewModel.errorMessage ?? "")
         }
     }
 

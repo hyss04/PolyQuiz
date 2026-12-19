@@ -2,8 +2,12 @@
 //  Rooms.swift
 //  PolyQuiz
 //
+//  Feature 3: Real-Time Multiplayer Quiz Room (Jaffar Abdulrasool - 202300694)
+//  Sprint 3: rooms are saved in Firestore and update live on every phone (see GameFirebase.swift).
+//
 
 import SwiftUI
+import FirebaseFirestore
 
 // MARK: - Model
 
@@ -444,11 +448,15 @@ struct CreateRoomView: View {
 
 struct JoinRoomView: View {
     var availableRooms: [Room] = [Room.sample]
+    /// Sprint 3: finds the room in Firestore and joins it (nil = previews use availableRooms).
+    var findRoom: ((String) async throws -> Room)? = nil
     var onJoined: (Room) -> Void = { _ in }
     var onCreateTapped: () -> Void = {}
 
     @State private var code = ""
     @State private var showError = false
+    @State private var errorText = "Room not found. Check the code and try again."
+    @State private var isJoining = false
     @FocusState private var codeFocused: Bool
 
     var body: some View {
@@ -463,8 +471,7 @@ struct JoinRoomView: View {
                     codeBoxes
 
                     if showError {
-                        Label("Room not found. Check the code and try again.",
-                              systemImage: "exclamationmark.circle")
+                        Label(errorText, systemImage: "exclamationmark.circle")
                             .font(.caption)
                             .foregroundStyle(Theme.danger)
                     }
@@ -472,9 +479,9 @@ struct JoinRoomView: View {
                 .padding()
                 .pqCard()
 
-                Button("Join Room", action: join)
+                Button(isJoining ? "Joining..." : "Join Room", action: join)
                     .buttonStyle(.gamePrimary)
-                    .disabled(code.count < 4)
+                    .disabled(code.count < 4 || isJoining)
 
                 HStack {
                     divider
@@ -545,11 +552,29 @@ struct JoinRoomView: View {
     }
 
     private func join() {
-        if let room = availableRooms.first(where: { $0.code == code }) {
-            onJoined(room)
-        } else {
-            withAnimation { showError = true }
+        guard let findRoom else {
+            // previews: sample rooms only
+            if let room = availableRooms.first(where: { $0.code == code }) {
+                onJoined(room)
+            } else {
+                show("Room not found. Check the code and try again.")
+            }
+            return
         }
+        isJoining = true
+        Task {
+            do {
+                onJoined(try await findRoom(code))
+            } catch {
+                show(error.localizedDescription)
+            }
+            isJoining = false
+        }
+    }
+
+    private func show(_ message: String) {
+        errorText = message
+        withAnimation { showError = true }
     }
 }
 
@@ -565,39 +590,106 @@ struct JoinRoomView: View {
 final class LobbyViewModel {
     var room: Room
     let myName: String
+    let myID: String                 // Firebase user id ("" = sample data)
     var friends = ["Faisal", "Layla", "Ahmed"]     // sample friends
     var invited: Set<String> = []
+    var roomClosed = false           // the host left, so the room was deleted
+    var errorMessage: String?
 
-    init(room: Room, myName: String = "You") {
+    @ObservationIgnored private var listener: ListenerRegistration?
+    @ObservationIgnored private let firebase = GameFirebase.shared
+
+    init(room: Room, myName: String = "You", myID: String = "") {
         self.room = room
         self.myName = myName
+        self.myID = myID
     }
 
-    var me: RoomPlayer? { room.players.first { $0.name == myName } }
+    var isOnline: Bool { !myID.isEmpty }
+    var me: RoomPlayer? { room.players.first(where: isMe) }
     var isHost: Bool { me?.isHost ?? false }
     var amReady: Bool { me?.isReady ?? false }
     var canStart: Bool { isHost && room.allReady && room.players.count >= 2 }
 
+    func isMe(_ player: RoomPlayer) -> Bool {
+        isOnline ? player.id == myID : player.name == myName
+    }
+
+    // MARK: Live updates
+
+    /// Every change in Firestore (players joining, Ready, scores, Start) updates `room`.
+    func startListening() {
+        guard isOnline, listener == nil else { return }
+        listener = firebase.listenToRoom(code: room.code) { [weak self] room in
+            guard let self else { return }
+            if let room {
+                self.room = room
+            } else {
+                self.roomClosed = true
+            }
+        }
+    }
+
+    func stopListening() {
+        listener?.remove()
+        listener = nil
+    }
+
+    // MARK: Actions (change the screen straight away, then save to Firestore)
+
     func toggleReady() {
-        guard let index = room.players.firstIndex(where: { $0.name == myName }) else { return }
+        guard let index = room.players.firstIndex(where: isMe) else { return }
         room.players[index].isReady.toggle()
+        let ready = room.players[index].isReady
+        save { [room, myID] in try await GameFirebase.shared.setReady(code: room.code, uid: myID, isReady: ready) }
     }
 
     func invite(_ friend: String) {
         invited.insert(friend)
     }
 
+    /// Host: every phone in the room sees "playing" and starts the 3-2-1 countdown.
     func startGame() {
         room.status = .playing
+        save { [room] in try await GameFirebase.shared.setStatus(code: room.code, .playing) }
+    }
+
+    /// My score after each question, so the other players see it in Live Scores.
+    func updateMyScore(_ score: Int) {
+        guard let index = room.players.firstIndex(where: isMe) else { return }
+        room.players[index].score = score
+        save { [room, myID] in try await GameFirebase.shared.setScore(code: room.code, uid: myID, score: score) }
     }
 
     /// "Play Again": same room, scores back to 0, players must be ready again.
     func resetForNewGame() {
-        room.status = .waiting
-        for index in room.players.indices {
+        if isHost { room.status = .waiting }
+        for index in room.players.indices where isMe(room.players[index]) {
             room.players[index].score = 0
-            if room.players[index].name == myName && !room.players[index].isHost {
+            if !room.players[index].isHost {
                 room.players[index].isReady = false
+            }
+        }
+        save { [room, myID, isHost] in
+            try await GameFirebase.shared.resetRoom(code: room.code, uid: myID, isHost: isHost)
+        }
+    }
+
+    /// Leaving the room: a player is removed, the host deletes the room.
+    func leave() {
+        stopListening()
+        save { [room, myID, isHost] in
+            try await GameFirebase.shared.leaveRoom(code: room.code, uid: myID, isHost: isHost)
+        }
+    }
+
+    private func save(_ work: @escaping () async throws -> Void) {
+        guard isOnline else { return }          // sample data: nothing to save
+        Task {
+            do {
+                try await work()
+            } catch {
+                errorMessage = error.localizedDescription
             }
         }
     }
@@ -613,6 +705,7 @@ struct LobbyView: View {
     @State private var showInvite = false
     @State private var showCountdown = false
     @State private var banner: GameBanner?
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         List {
@@ -646,14 +739,29 @@ struct LobbyView: View {
             // sample data has only 5 questions, so never say more than that
             CountdownView(questionCount: min(viewModel.room.questionCount, GameQuestion.samples.count)) {
                 showCountdown = false
-                viewModel.startGame()
                 onStart()
             }
         }
+        .onChange(of: viewModel.room.status) { _, status in
+            // Firestore: the host pressed Start, so every player starts the countdown too
+            if status == .playing && !viewModel.isHost && !showCountdown {
+                showCountdown = true
+            }
+        }
+        .onChange(of: viewModel.errorMessage) { _, message in
+            if let message {
+                banner = GameBanner(title: "Something went wrong", message: message, style: .error)
+                viewModel.errorMessage = nil
+            }
+        }
+        .alert("Room closed", isPresented: $viewModel.roomClosed) {
+            Button("OK") { dismiss() }
+        } message: {
+            Text("The host left, so this room was closed.")
+        }
         .task(id: viewModel.room.allReady) {
-            // sample data: when you are a player and everyone is ready,
-            // the host "starts" the game after 2 seconds (Firestore will do this in sprint 2)
-            guard !viewModel.isHost, viewModel.room.allReady else { return }
+            // sample data only (previews): the host "starts" 2 seconds after everyone is ready
+            guard !viewModel.isOnline, !viewModel.isHost, viewModel.room.allReady else { return }
             try? await Task.sleep(for: .seconds(2))
             if !Task.isCancelled && viewModel.room.allReady {
                 showCountdown = true
@@ -739,6 +847,7 @@ struct LobbyView: View {
 
     private func mainAction() {
         if viewModel.isHost && viewModel.amReady {
+            viewModel.startGame()         // saved to Firestore, so all players start
             showCountdown = true          // 3-2-1, then the game starts
         } else {
             viewModel.toggleReady()
@@ -1563,10 +1672,15 @@ struct GameFlowView: View {
     var homeTitle = "Back to Home"
     /// Called once with the final scores (tournaments save the round result).
     var onFinished: ([RoomPlayer]) -> Void = { _ in }
+    /// Sprint 3: a Firestore room. Scores come live from every phone instead of sample data.
+    var lobby: LobbyViewModel?
 
     @State private var game: GameViewModel
-    @State private var players: [RoomPlayer]
+    @State private var samplePlayers: [RoomPlayer]
     @State private var stage: Stage = .question
+
+    /// Live players from Firestore, or sample players in previews and tournament rounds.
+    private var players: [RoomPlayer] { lobby?.room.players ?? samplePlayers }
 
     private enum Stage { case question, scores, final }
 
@@ -1576,8 +1690,10 @@ struct GameFlowView: View {
          homeTitle: String = "Back to Home",
          onPlayAgain: @escaping () -> Void = {},
          onHome: @escaping () -> Void = {},
-         onFinished: @escaping ([RoomPlayer]) -> Void = { _ in }) {
+         onFinished: @escaping ([RoomPlayer]) -> Void = { _ in },
+         lobby: LobbyViewModel? = nil) {
         self.myName = myName
+        self.lobby = lobby
         self.playAgainTitle = playAgainTitle
         self.homeTitle = homeTitle
         self.onPlayAgain = onPlayAgain
@@ -1586,7 +1702,7 @@ struct GameFlowView: View {
         let questions = Array(GameQuestion.samples.prefix(room.questionCount))
         _game = State(initialValue: GameViewModel(questions: questions,
                                                   playerCount: room.players.count))
-        _players = State(initialValue: room.players.map { player in
+        _samplePlayers = State(initialValue: room.players.map { player in
             var player = player
             player.score = 0
             return player
@@ -1622,12 +1738,17 @@ struct GameFlowView: View {
     }
 
     private func questionDone() {
-        for index in players.indices {
-            if players[index].name == myName {
-                players[index].score = game.score
-            } else if Bool.random() {
-                // sample data: other players sometimes get it right
-                players[index].score += Int.random(in: 100...150)
+        if let lobby {
+            // Firestore: save my score, the other phones save theirs
+            lobby.updateMyScore(game.score)
+        } else {
+            for index in samplePlayers.indices {
+                if samplePlayers[index].name == myName {
+                    samplePlayers[index].score = game.score
+                } else if Bool.random() {
+                    // sample data: other players sometimes get it right
+                    samplePlayers[index].score += Int.random(in: 100...150)
+                }
             }
         }
         stage = .scores
@@ -1655,29 +1776,69 @@ enum RoomRoute: Hashable {
 final class RoomsFlowViewModel {
     var path: [RoomRoute] = []
     var lobby: LobbyViewModel?
-    let myName: String
+    var myName: String
+    var myID = ""                       // Firebase user id ("" = sample data)
+    var isCreating = false
+    var errorMessage: String?
+
+    @ObservationIgnored private let firebase = GameFirebase.shared
 
     init(myName: String = "You") {
         self.myName = myName
     }
 
+    var isOnline: Bool { GameFirebase.isAvailable }
+
+    /// Sprint 3: Join Room looks the code up in Firestore and adds me to the room.
+    func findRoom(code: String) async throws -> Room {
+        let room = try await firebase.joinRoom(code: code)
+        if let me = firebase.me {
+            myID = me.uid
+            myName = me.name
+        }
+        return room
+    }
+
     /// Join Room → Lobby (you join as a player, not ready yet)
     func join(_ room: Room) {
         var room = room
-        if !room.players.contains(where: { $0.name == myName }) {
+        if !isOnline && !room.players.contains(where: { $0.name == myName }) {
             room.players.append(RoomPlayer(name: myName))
         }
-        lobby = LobbyViewModel(room: room, myName: myName)
-        path = [.lobby]
+        openLobby(room)
     }
 
-    /// Create Room → Lobby (you are the host)
+    /// Create Room → saved in Firestore → Lobby (you are the host)
     func create(_ room: Room) {
-        var room = room
-        // sample data: two players already joined so the host can start
-        room.players.append(RoomPlayer(name: "Noor", isReady: true))
-        room.players.append(RoomPlayer(name: "Khalid", isReady: true))
-        lobby = LobbyViewModel(room: room, myName: myName)
+        guard isOnline else {
+            var room = room
+            // sample data (previews): two players already joined so the host can start
+            room.players.append(RoomPlayer(name: "Noor", isReady: true))
+            room.players.append(RoomPlayer(name: "Khalid", isReady: true))
+            openLobby(room)
+            return
+        }
+        isCreating = true
+        Task {
+            do {
+                let saved = try await firebase.createRoom(room)
+                if let me = firebase.me {
+                    myID = me.uid
+                    myName = me.name
+                }
+                openLobby(saved)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isCreating = false
+        }
+    }
+
+    private func openLobby(_ room: Room) {
+        lobby?.stopListening()
+        let lobby = LobbyViewModel(room: room, myName: myName, myID: isOnline ? myID : "")
+        lobby.startListening()
+        self.lobby = lobby
         path = [.lobby]
     }
 
@@ -1694,6 +1855,12 @@ final class RoomsFlowViewModel {
     func goHome() {
         path.removeAll()
     }
+
+    /// Back on the Join screen: leave the room (the host closes it).
+    func leaveRoom() {
+        lobby?.leave()
+        lobby = nil
+    }
 }
 
 struct RoomsFlowView: View {
@@ -1702,12 +1869,30 @@ struct RoomsFlowView: View {
     var body: some View {
         NavigationStack(path: $flow.path) {
             JoinRoomView(availableRooms: [Room.sampleToJoin],
+                         findRoom: findRoom,
                          onJoined: flow.join,
                          onCreateTapped: { flow.path.append(.create) })
                 .navigationDestination(for: RoomRoute.self) { route in
                     destination(for: route)
                 }
         }
+        .onChange(of: flow.path) { _, path in
+            if path.isEmpty { flow.leaveRoom() }
+        }
+        .alert("Could not create the room",
+               isPresented: Binding(get: { flow.errorMessage != nil },
+                                    set: { if !$0 { flow.errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(flow.errorMessage ?? "")
+        }
+    }
+
+    /// Online: Join Room asks Firestore. Previews: nil, so the sample room is used.
+    private var findRoom: ((String) async throws -> Room)? {
+        guard flow.isOnline else { return nil }
+        let flow = flow
+        return { code in try await flow.findRoom(code: code) }
     }
 
     @ViewBuilder
@@ -1724,7 +1909,8 @@ struct RoomsFlowView: View {
                 GameFlowView(room: lobby.room,
                              myName: flow.myName,
                              onPlayAgain: flow.playAgain,
-                             onHome: flow.goHome)
+                             onHome: flow.goHome,
+                             lobby: lobby.isOnline ? lobby : nil)
             }
         }
     }
