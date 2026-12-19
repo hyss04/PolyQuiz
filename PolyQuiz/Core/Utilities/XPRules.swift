@@ -1,0 +1,61 @@
+//
+//  XPRules.swift
+//  PolyQuiz
+//
+//  Single source of truth for XP values and level thresholds, so
+//  Practice, Daily Challenge, Rooms, Profile and the Level & XP screen
+//  can never disagree.
+//
+
+import Foundation
+
+enum XPRules {
+    // MARK: Rewards (match the "How to earn XP" screen)
+    static let perCorrectAnswer = 10
+    static let dailyChallenge = 50
+    static let roomWin = 100
+    static let dailyStreakBonus = 20
+    /// Timed practice: extra XP for a correct answer given with at least half the time left.
+    static let speedBonus = 5
+
+    // MARK: Levels
+    // Level n starts at 50 * n * (n - 1) total XP:
+    // L1 = 0, L2 = 100, L3 = 300, L4 = 600, L5 = 1000, L6 = 1500 ...
+    static func startXP(ofLevel level: Int) -> Int {
+        let n = max(level, 1)
+        return 50 * n * (n - 1)
+    }
+
+    static func level(forXP xp: Int) -> Int {
+        let xp = max(xp, 0)
+        var level = 1
+        while xp >= startXP(ofLevel: level + 1) { level += 1 }
+        return level
+    }
+
+    /// Placeholder titles until the final list is decided.
+    static func title(forLevel level: Int) -> String {
+        switch level {
+        case ..<3: "Rookie"
+        case 3...4: "Learner"
+        case 5: "Explorer"
+        case 6...9: "Quiz Master"
+        default: "Legend"
+        }
+    }
+
+    struct Progress: Equatable {
+        let level: Int
+        let xp: Int
+        let nextLevelXP: Int
+
+        var xpToNextLevel: Int { max(nextLevelXP - xp, 0) }
+        /// Matches the Level & XP screen ("1,240 / 1,500 XP").
+        var fraction: Double { nextLevelXP > 0 ? min(Double(xp) / Double(nextLevelXP), 1) : 0 }
+    }
+
+    static func progress(forXP xp: Int) -> Progress {
+        let current = XPRules.level(forXP: xp)
+        return Progress(level: current, xp: max(xp, 0), nextLevelXP: startXP(ofLevel: current + 1))
+    }
+}

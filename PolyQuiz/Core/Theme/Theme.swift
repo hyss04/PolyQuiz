@@ -52,27 +52,6 @@ struct PQCard: ViewModifier {
     }
 }
 
-struct PQPrimaryButtonStyle: ButtonStyle {
-    var fill: Color = Theme.navy
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.headline)
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 13)
-            .padding(.horizontal, Theme.Spacing.md)
-            .background(fill.opacity(configuration.isPressed ? 0.82 : 1.0))
-            .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                    .stroke(Theme.ink, lineWidth: Theme.border)
-            )
-            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
-    }
-}
-
 extension View {
     func pqCard(fill: Color = Theme.surface, shadow: Bool = true) -> some View {
         modifier(PQCard(fill: fill, shadow: shadow))
@@ -94,6 +73,21 @@ extension View {
 
         Button("Primary Action") {}
             .buttonStyle(PQPrimaryButtonStyle())
+
+        Button("Secondary Action") {}
+            .buttonStyle(PQSecondaryButtonStyle())
+
+        Button("Accent Action") {}
+            .buttonStyle(PQAccentButtonStyle())
+
+        Button("Disabled Action") {}
+            .buttonStyle(PQPrimaryButtonStyle())
+            .disabled(true)
+
+        HStack {
+            PQChip(text: "+50 XP")
+            PQChip(text: "Streak bonus +20", fill: Theme.warning)
+        }
     }
     .padding()
     .background(Theme.background)

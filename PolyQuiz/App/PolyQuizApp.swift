@@ -13,17 +13,26 @@ import FirebaseCore
 
 @main
 struct PolyQuizApp: App {
+    @State private var session: AppSessionStore
+
     init() {
+        var configured = false
         #if canImport(FirebaseCore)
         if FirebaseApp.app() == nil {
             FirebaseApp.configure()
         }
+        configured = true
         #endif
+        _session = State(initialValue: AppSessionStore(isFirebaseConfigured: configured))
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView()
+                .environment(session)
+                // The design system is light-only (black borders and
+                // shadows). Remove this once dark colours are defined.
+                .preferredColorScheme(.light)
         }
     }
 }

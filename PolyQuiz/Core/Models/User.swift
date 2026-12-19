@@ -1,6 +1,6 @@
 //
-//  File.swift
-//  
+//  User.swift
+//  PolyQuiz
 //
 //  Created by BP-36-201-15 on 25/11/2026.
 //
@@ -33,11 +33,14 @@ struct PolyUser: Identifiable, Codable, Hashable {
     var favoriteCategories: [String]
     var points: Int
     var xp: Int
-    var level: Int
     var streakDays: Int
     var gamesPlayed: Int
     var winRate: Double
     var averageScore: Double
+    var pinnedBadgeIDs: [String] = []
+
+    /// Derived from `xp` so the two can never drift apart.
+    var level: Int { XPRules.level(forXP: xp) }
 
     static let sampleUsers: [PolyUser] = [
         PolyUser(
@@ -50,8 +53,7 @@ struct PolyUser: Identifiable, Codable, Hashable {
             avatarName: "person.crop.circle.fill",
             favoriteCategories: ["Reasoning", "Bahrain"],
             points: 3200,
-            xp: 1450,
-            level: 6,
+            xp: 1240,
             streakDays: 5,
             gamesPlayed: 42,
             winRate: 0.68,
@@ -67,8 +69,7 @@ struct PolyUser: Identifiable, Codable, Hashable {
             avatarName: "person.crop.circle.fill",
             favoriteCategories: ["General Knowledge", "Science"],
             points: 9000,
-            xp: 3900,
-            level: 12,
+            xp: 6900,
             streakDays: 14,
             gamesPlayed: 120,
             winRate: 0.82,

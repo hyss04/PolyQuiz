@@ -19,7 +19,7 @@ enum QuizReviewStatus: String, Codable, CaseIterable, Identifiable {
 struct Quiz: Identifiable, Codable, Hashable {
     let id: String
     var title: String
-    var category: String
+    var category: QuizCategory
     var difficulty: QuestionDifficulty
     var creatorId: String
     var creatorName: String
@@ -31,7 +31,7 @@ struct Quiz: Identifiable, Codable, Hashable {
     init(
         id: String = UUID().uuidString,
         title: String,
-        category: String,
+        category: QuizCategory,
         difficulty: QuestionDifficulty = .medium,
         creatorId: String,
         creatorName: String,
