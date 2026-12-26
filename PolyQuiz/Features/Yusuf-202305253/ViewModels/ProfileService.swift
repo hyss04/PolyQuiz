@@ -97,7 +97,7 @@ struct ProfileService {
         }
     }
 
-    /// Other features call this when a game ends.
+    /// Writes one game. Other features use `session.saveGame(…)` (GameRecorder.swift) instead.
     func save(_ result: GameResult, for uid: String) async throws {
         let data = try Firestore.Encoder().encode(result)
         let document = results(uid).document(result.id)
