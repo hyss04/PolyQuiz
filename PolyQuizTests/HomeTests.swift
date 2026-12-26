@@ -66,3 +66,31 @@ struct HomeTests {
         }
     }
 }
+
+/// What Home and Profile ask Practice to open.
+struct PracticeRequestTests {
+    let day = TestData.day("2026-12-26 10:00")
+
+    @Test func playNowStartsTodaysCategoryWithFiveQuestions() {
+        let request = PracticeRequest.dailyChallenge(favourites: ["Science"], hasPlayedToday: false, on: day)
+        #expect(request.category == "Science")
+        #expect(request.questionCount == 5)
+        #expect(request.startsNow)
+    }
+
+    @Test func playNowOpensTheCategoryShownOnTheCard() {
+        let shown = HomeViewModel.dailyCategory(favourites: [], on: day)
+        #expect(PracticeRequest.dailyChallenge(favourites: [], hasPlayedToday: false, on: day).category == shown)
+    }
+
+    @Test func practiceMoreOnlySelectsTheCategory() {
+        let request = PracticeRequest.dailyChallenge(favourites: ["Science"], hasPlayedToday: true, on: day)
+        #expect(request.category == "Science")
+        #expect(request.questionCount == nil)
+        #expect(!request.startsNow)
+    }
+
+    @Test func theSameCategoryTwiceIsTwoRequests() {
+        #expect(PracticeRequest.category("Bahrain") != PracticeRequest.category("Bahrain"))
+    }
+}

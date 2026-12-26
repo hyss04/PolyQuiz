@@ -4,7 +4,8 @@
 //
 //  Home screen (Figma 2:196) — Yusuf (202305253)
 //  The first tab after logging in: greeting, daily challenge + streak, rooms, categories and
-//  tournaments. Buttons open the teammates' tabs (Practice, Rooms) through `onOpen`.
+//  tournaments. Buttons open the teammates' tabs: Practice through `onPractice` (with the chosen
+//  category), the others through `onOpen`.
 //
 
 import SwiftUI
@@ -14,8 +15,10 @@ enum HomeRoute: Hashable {
 }
 
 struct HomeView: View {
-    /// Switches to another tab (Practice, Rooms, Profile).
+    /// Switches to another tab (Rooms, Profile).
     var onOpen: (AppTab) -> Void = { _ in }
+    /// Opens Practice on a category (Play now, category tiles).
+    var onPractice: (PracticeRequest) -> Void = { _ in }
 
     @Environment(SessionStore.self) private var session
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -79,7 +82,10 @@ struct HomeView: View {
                 category: HomeViewModel.dailyCategory(favourites: user.favouriteCategories),
                 subtitle: viewModel.challengeSubtitle,
                 isDone: viewModel.hasPlayedToday,
-                onPlay: { onOpen(.practice) })
+                onPlay: {
+                    onPractice(.dailyChallenge(favourites: user.favouriteCategories,
+                                               hasPlayedToday: viewModel.hasPlayedToday))
+                })
                 .redacted(reason: viewModel.hasLoaded ? [] : .placeholder)
 
             HStack(spacing: 14) {
@@ -98,7 +104,7 @@ struct HomeView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 150 : 76),
                                              spacing: 10)], spacing: 10) {
                     ForEach(QuizCategory.all, id: \.self) { category in
-                        CategoryTile(title: category) { onOpen(.practice) }
+                        CategoryTile(title: category) { onPractice(.category(category)) }
                     }
                 }
             }
@@ -235,7 +241,7 @@ private struct CategoryTile: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Opens Practice")
+        .accessibilityHint("Opens this category in Practice")
     }
 }
 
