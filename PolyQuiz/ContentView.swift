@@ -7,82 +7,145 @@
 
 import SwiftUI
 
+/// Root of the app: shows the right screen for the current login state.
+/// The session is shared with every screen: `@Environment(SessionStore.self) var session`.
 struct ContentView: View {
-    @State private var selectedRole: UserRole = .player
-    @State private var selectedTab: Int = 0
+    @State private var session = SessionStore()
+    /// After "Back to Log In" on the pending screen, open the Log In tab instead of Sign Up.
+    @State private var welcomeMode: AuthMode = .signUp
+    /// Light / dark mode from Settings (Automatic = follow the iPhone). Applies to every screen,
+    /// including Sign Up / Log In, sheets and alerts.
+    @AppStorage(AppPreferences.appearanceKey) private var appearance = AppAppearance.automatic.rawValue
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: Theme.Spacing.lg) {
-                VStack(spacing: Theme.Spacing.xs) {
-                    Image(systemName: "sparkles.tv.fill")
-                        .font(.system(size: 44))
-                        .foregroundStyle(Theme.navy)
+        Group {
+            switch session.state {
+            case .loading:
+                LoadingView()
 
-                    Text("PolyQuiz")
-                        .font(.largeTitle.bold())
-                        .foregroundStyle(Theme.ink)
+            case .signedOut:
+                WelcomeView(mode: welcomeMode)
 
-                    Text("Sprint 1 • Core Foundation")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
+            case .signedIn(let user) where user.status == .pending:
+                AccountPendingView(
+                    onBackToLogIn: {
+                        welcomeMode = .logIn
+                        session.logOut()
+                    },
+                    onContinueAsPlayer: {
+                        try? await session.continueAsPlayer()
+                    })
 
-                VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-                    Text("Active Role Preview")
-                        .font(.headline)
-                        .foregroundStyle(Theme.ink)
-
-                    Picker("Role", selection: $selectedRole) {
-                        ForEach(UserRole.allCases) { role in
-                            Text(role.rawValue).tag(role)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                .pqCard()
-
-                TabView(selection: $selectedTab) {
-                    PlaceholderTabView(
-                        title: "Home & Flow",
-                        subtitle: "Base navigation ready for \(selectedRole.rawValue)"
-                    )
-                    .tag(0)
-
-                    PlaceholderTabView(
-                        title: "Core Modules",
-                        subtitle: "Models, Theme & Shared Components initialized"
-                    )
-                    .tag(1)
-                }
-                .tabViewStyle(.page(indexDisplayMode: .automatic))
-                .frame(minHeight: 180)
-                .pqCard()
-
-                Spacer(minLength: 0)
+            case .signedIn(let user):
+                // A new id for each account, so the next person to log in starts on a fresh
+                // Home tab and never sees the previous user's screens or data.
+                MainTabView()
+                    .id(user.id)
             }
-            .padding(Theme.Spacing.md)
-            .background(Theme.background)
-            .navigationTitle("PolyQuiz")
+        }
+        .environment(session)
+        .animation(.default, value: session.state)
+        // Set on the window (not `.preferredColorScheme`) so the status bar keeps adapting to what is
+        // behind it: white over the navy headers, black over the light Sign Up screen.
+        .onChange(of: appearance, initial: true) { _, value in
+            AppAppearance(rawValue: value)?.apply()
         }
     }
 }
 
-private struct PlaceholderTabView: View {
-    let title: String
-    let subtitle: String
+extension AppAppearance {
+    var interfaceStyle: UIUserInterfaceStyle {
+        switch self {
+        case .automatic: .unspecified      // follow the iPhone
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    /// Applies the choice to every window of the app (sheets and alerts included).
+    @MainActor func apply() {
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows { window.overrideUserInterfaceStyle = interfaceStyle }
+        }
+    }
+}
+
+/// Shown for a moment while Firebase checks whether someone is already logged in.
+/// Same navy + logo as the launch screen (PolyQuiz-Info.plist), so there is no jump between them.
+private struct LoadingView: View {
+    var body: some View {
+        Image(.logo)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 96, height: 96)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.navy)
+            .accessibilityLabel("PolyQuiz is loading")
+    }
+}
+
+/// The app after logging in: the five tabs from the Figma, with Admin in place of Ranks for Admin accounts.
+/// Practice, Rooms, Ranks and Admin are TEMPORARY placeholders until their owners' screens are ready.
+enum AppTab: Hashable {
+    case home, practice, rooms, ranks, profile, admin
+}
+
+private struct MainTabView: View {
+    @State private var selection: AppTab = .home
+    @Environment(SessionStore.self) private var session
 
     var body: some View {
-        VStack(spacing: Theme.Spacing.xs) {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(Theme.ink)
-
-            Text(subtitle)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+        TabView(selection: $selection) {
+            Tab("Home", systemImage: "house", value: .home) {
+                HomeView(onOpen: { selection = $0 })
+            }
+            Tab("Practice", systemImage: "list.bullet.rectangle", value: .practice) {
+                ComingSoonView(title: "Practice", owner: "Hasan — Feature 4")
+            }
+            Tab("Rooms", systemImage: "door.left.hand.open", value: .rooms) {
+                ComingSoonView(title: "Rooms", owner: "Jaffar — Feature 3")
+            }
+            // The iPhone tab bar fits 5 tabs, so admins get Admin in place of Ranks.
+            // Mohammed's Admin Question Review (Feature 10) goes here.
+            if session.user?.userRole == .Admin {
+                Tab("Admin", systemImage: "checkmark.shield", value: .admin) {
+                    ComingSoonView(title: "Admin", owner: "Mohammed — Feature 10")
+                }
+            } else {
+                Tab("Ranks", systemImage: "chart.bar", value: .ranks) {
+                    ComingSoonView(title: "Ranks", owner: "Hussain — Feature 5")
+                }
+            }
+            Tab("Profile", systemImage: "person", value: .profile) {
+                ProfileView(onPlay: { selection = .practice })
+            }
         }
-        .padding(Theme.Spacing.md)
+        .tint(Color.navyLink)   // navy, cyan in dark mode
     }
+}
+
+/// TEMPORARY: placeholder for a tab whose screens another team member is building.
+private struct ComingSoonView: View {
+    let title: String
+    let owner: String
+    @Environment(SessionStore.self) private var session
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HeaderBand(title: title)
+            Spacer()
+            StatusMessage(icon: "hammer", iconColor: Theme.ink, fill: Theme.highlight,
+                          title: title == "Home" ? "Hi, \(session.user?.name ?? "there")" : "Coming soon",
+                          message: owner)
+            Spacer()
+        }
+        .padding(.bottom, 24)
+        .frame(maxWidth: .infinity)
+        .background(Theme.background)
+    }
+}
+
+#Preview {
+    ContentView()
+        .environment(SessionStore.preview)
 }

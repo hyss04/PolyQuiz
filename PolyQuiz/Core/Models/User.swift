@@ -1,78 +1,42 @@
 //
-//  File.swift
-//  
+//  User.swift
+//  PolyQuiz
 //
 //  Created by BP-36-201-15 on 25/11/2026.
+//  Firestore user profile (users/{uid}) added by Yousif Marhoon (202305253), Feature 1.
 //
 
 import Foundation
 
-enum UserRole: String, Codable, CaseIterable, Identifiable {
-    case player = "Player"
-    case quizCreator = "Quiz Creator"
-    case challengeHost = "Challenge Host"
-    case admin = "Admin"
+/// A PolyQuiz account, stored in Firestore at `users/{id}`.
+/// `id` is the Firebase Auth user id (uid).
+struct User: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var email: String
+    var PFP: String?                       // profile picture URL (Cloudinary, later)
+    var userRole: UserRole
+    var status: AccountStatus
+    var favouriteCategories: [String] = []
+    var createdAt: Date = .now
+    /// When the user agreed to the Terms of Service at sign-up (nil for accounts made before 14 Dec 2026).
+    var termsAcceptedAt: Date? = nil
 
-    var id: String { rawValue }
+    /// First letter of the name, shown in the round avatar when there is no picture.
+    var initial: String {
+        name.first.map { String($0).uppercased() } ?? "?"
+    }
 }
 
-enum AccountApprovalStatus: String, Codable {
+enum UserRole: String, Codable, CaseIterable {
+    case Player
+    case QuizCreator
+    case ChallengeHost
+    case Admin
+}
+
+/// Quiz Creator and Challenge Host accounts start as `pending` until an Admin approves them.
+enum AccountStatus: String, Codable {
     case approved
     case pending
-    case suspended
-}
-
-struct PolyUser: Identifiable, Codable, Hashable {
-    let id: String
-    var fullName: String
-    var username: String
-    var email: String
-    var role: UserRole
-    var approvalStatus: AccountApprovalStatus
-    var avatarName: String?
-    var favoriteCategories: [String]
-    var points: Int
-    var xp: Int
-    var level: Int
-    var streakDays: Int
-    var gamesPlayed: Int
-    var winRate: Double
-    var averageScore: Double
-
-    static let sampleUsers: [PolyUser] = [
-        PolyUser(
-            id: "u1",
-            fullName: "Hussain Alaali",
-            username: "hussain_bh",
-            email: "hussain@example.com",
-            role: .player,
-            approvalStatus: .approved,
-            avatarName: "person.crop.circle.fill",
-            favoriteCategories: ["Reasoning", "Bahrain"],
-            points: 3200,
-            xp: 1450,
-            level: 6,
-            streakDays: 5,
-            gamesPlayed: 42,
-            winRate: 0.68,
-            averageScore: 7.4
-        ),
-        PolyUser(
-            id: "u2",
-            fullName: "Noor Al Khalifa",
-            username: "noor_q",
-            email: "noor@example.com",
-            role: .player,
-            approvalStatus: .approved,
-            avatarName: "person.crop.circle.fill",
-            favoriteCategories: ["General Knowledge", "Science"],
-            points: 9000,
-            xp: 3900,
-            level: 12,
-            streakDays: 14,
-            gamesPlayed: 120,
-            winRate: 0.82,
-            averageScore: 8.9
-        )
-    ]
 }
