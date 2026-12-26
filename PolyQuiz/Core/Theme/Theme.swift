@@ -1,46 +1,75 @@
 import SwiftUI
 
 enum Theme {
-    // Brand colors
     static let navy    = Color(red: 0.149, green: 0.208, blue: 0.412)
     static let cyan    = Color(red: 0.184, green: 0.902, blue: 0.941)
     static let success = Color(red: 0.122, green: 0.651, blue: 0.290)
     static let danger  = Color(red: 0.894, green: 0.000, blue: 0.169)
     static let warning = Color(red: 0.961, green: 0.639, blue: 0.000)
 
-    static let background = Color(.systemGroupedBackground)           // light grey page
-    static let surface    = Color(.secondarySystemGroupedBackground)  // white cards
-    static let highlight  = cyan.opacity(0.15)                        // light-cyan cards
-    static let ink        = Color.primary                             // borders, shadows, text
-    static let muted      = Color(.systemGray5)                       // disabled answers
+    static let background = Color(.systemGroupedBackground)
+    static let surface    = Color(.secondarySystemGroupedBackground)
+    static let highlight  = cyan.opacity(0.18)
+    static let ink        = Color.primary
+    static let muted      = Color(.systemGray4)
 
-    // Sizes
     static let radius: CGFloat = 10
     static let border: CGFloat = 1.5
     static let shadowOffset: CGFloat = 3
-}
 
-// MARK: - Card
+    enum Spacing {
+        static let xs: CGFloat = 6
+        static let sm: CGFloat = 10
+        static let md: CGFloat = 16
+        static let lg: CGFloat = 24
+    }
+}
 
 struct PQCard: ViewModifier {
     var fill: Color = Theme.surface
     var shadow: Bool = true
 
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+
         content
-            .background(fill, in: .rect(cornerRadius: Theme.radius))
-            .background(fill, in: .rect(cornerRadius: Theme.radius))
-            .background(Theme.surface, in: .rect(cornerRadius: Theme.radius))   // solid layer so the shadow doesn't show through
+            .background {
+                ZStack {
+                    shape.fill(Theme.surface)
+                    shape.fill(fill)
+                }
+            }
+            .overlay {
+                shape.stroke(Theme.ink, lineWidth: Theme.border)
+            }
+            .background {
+                if shadow {
+                    shape
+                        .fill(Theme.ink.opacity(0.85))
+                        .offset(x: Theme.shadowOffset, y: Theme.shadowOffset)
+                }
+            }
+    }
+}
+
+struct PQPrimaryButtonStyle: ButtonStyle {
+    var fill: Color = Theme.navy
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline)
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 13)
+            .padding(.horizontal, Theme.Spacing.md)
+            .background(fill.opacity(configuration.isPressed ? 0.82 : 1.0))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.radius)
+                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
                     .stroke(Theme.ink, lineWidth: Theme.border)
             )
-            .background(
-                RoundedRectangle(cornerRadius: Theme.radius)
-                    .fill(Theme.ink)
-                    .offset(x: Theme.shadowOffset, y: Theme.shadowOffset)
-                    .opacity(shadow ? 1 : 0)
-            )
+            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }
 
@@ -51,7 +80,7 @@ extension View {
 }
 
 #Preview("Card") {
-    VStack(spacing: 16) {
+    VStack(spacing: Theme.Spacing.md) {
         Text("Normal card")
             .frame(maxWidth: .infinity)
             .padding()
@@ -62,6 +91,9 @@ extension View {
             .frame(maxWidth: .infinity)
             .padding()
             .pqCard(fill: Theme.highlight)
+
+        Button("Primary Action") {}
+            .buttonStyle(PQPrimaryButtonStyle())
     }
     .padding()
     .background(Theme.background)

@@ -5,8 +5,6 @@
 //  Created by Hussain Alaali on 29/11/2026.
 //
 //  Feature 9: Tournament Creation & Management (Jaffar Abdulrasool - 202300694)
-//  Sprint 2: all screens with sample data.
-//  Sprint 3: tournaments are saved in Firestore and update live (see GameFirebase.swift).
 //
 
 import SwiftUI
@@ -87,7 +85,7 @@ struct Tournament: Identifiable, Codable, Hashable {
         players.contains { $0.name == name }
     }
 
-    /// true when this player already saved a score for the round that is live now.
+    /// True when this player already saved a score for the round that is live now.
     func hasPlayedCurrentRound(_ name: String) -> Bool {
         guard let player = players.first(where: { $0.name == name }) else { return false }
         return player.roundScores.count > playedRounds
@@ -248,7 +246,7 @@ final class TournamentsViewModel {
 
     // MARK: Live updates
 
-    /// Sprint 3: signs in, then keeps `tournaments` in step with Firestore.
+    /// Signs in, then keeps `tournaments` in step with Firestore.
     /// Host mode shows only my tournaments; player mode shows every published one.
     func connect(hostOnly: Bool) async {
         guard GameFirebase.isAvailable, listener == nil else { return }
@@ -339,7 +337,7 @@ final class TournamentsViewModel {
     }
 
     /// Host ends the current round. Online: players saved their own scores,
-    /// so only the round number and status change. Sample data makes up the scores.
+    /// So only the round number and status change. Sample data makes up the scores.
     func nextRound(_ id: String) {
         guard isOnline else {
             update(id) { $0.finishRound(myName: myName, myScore: nil) }
@@ -410,12 +408,13 @@ final class TournamentsViewModel {
         // sample data: the game shows you and up to 4 other players with made-up scores.
         // Online: you play the round on your own; everyone's real score is in Standings.
         let others = isOnline ? [] : tournament.players.map(\.name).filter { $0 != myName }.prefix(4)
-        return Room(code: tournament.code,
+        // each round gets its own questions (seed = tournament code + round)
+        return Room(code: "\(tournament.code)-R\(index + 1)",
                     hostName: tournament.hostName,
                     category: tournament.category,
                     difficulty: .medium,
                     maxPlayers: tournament.maxPlayers,
-                    questionCount: min(questions, GameQuestion.samples.count),
+                    questionCount: min(questions, QuestionBank.count(for: tournament.category)),
                     isPrivate: true,
                     players: ([myName] + others).map { RoomPlayer(name: $0, isReady: true) })
     }
@@ -1167,6 +1166,7 @@ struct TournamentDetailsView: View {
     @State private var showRules = false
     @State private var playing = false
     @State private var openStandingsAfterGame = false
+    @State private var confirmLeave = false
 
     var body: some View {
         Group {
@@ -1205,7 +1205,8 @@ struct TournamentDetailsView: View {
                                  onHome: { playing = false },
                                  onFinished: { results in
                                      viewModel.finishRound(tournamentID, results: results)
-                                 })
+                                 },
+                                 resultTitle: "ROUND DONE!")
                 }
             }
         }
@@ -1325,12 +1326,20 @@ struct TournamentDetailsView: View {
                             .buttonStyle(.gameSecondary)
                     }
                     Button {
-                        viewModel.leave(tournamentID)
-                        banner = GameBanner(title: "You left \(tournament.name)", style: .warning)
+                        confirmLeave = true
                     } label: {
                         Text("Leave tournament").foregroundStyle(Theme.danger)
                     }
                     .buttonStyle(.gameSecondary)
+                    .alert("Leave \(tournament.name)?", isPresented: $confirmLeave) {
+                        Button("Leave", role: .destructive) {
+                            viewModel.leave(tournamentID)
+                            banner = GameBanner(title: "You left \(tournament.name)", style: .warning)
+                        }
+                        Button("Stay", role: .cancel) {}
+                    } message: {
+                        Text("Your scores in this tournament will be removed.")
+                    }
                 } else if tournament.status == .upcoming {
                     Button("Join Tournament") {
                         viewModel.join(tournamentID)
@@ -1556,10 +1565,13 @@ struct TournamentsFlowView: View {
     enum Mode { case player, host }
 
     let mode: Mode
+    /// Tells the Rooms tab when the first screen is showing (to show its picker).
+    var isAtRoot: Binding<Bool>?
     @State private var viewModel: TournamentsViewModel
 
-    init(mode: Mode) {
+    init(mode: Mode, isAtRoot: Binding<Bool>? = nil) {
         self.mode = mode
+        self.isAtRoot = isAtRoot
         let samples = mode == .host ? Tournament.hostedSamples : Tournament.publicSamples
         _viewModel = State(initialValue: TournamentsViewModel(tournaments: samples))
     }
@@ -1580,6 +1592,9 @@ struct TournamentsFlowView: View {
             }
         }
         .task { await viewModel.connect(hostOnly: mode == .host) }
+        .onChange(of: viewModel.path) { _, path in
+            isAtRoot?.wrappedValue = path.isEmpty
+        }
         .alert("Something went wrong",
                isPresented: Binding(get: { viewModel.errorMessage != nil },
                                     set: { if !$0 { viewModel.errorMessage = nil } })) {

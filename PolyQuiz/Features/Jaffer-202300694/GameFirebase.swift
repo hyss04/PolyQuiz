@@ -1,3 +1,17 @@
+//
+//  GameFirebase.swift
+//  PolyQuiz
+//
+//  Feature 3 Rooms + Feature 9 Tournaments (Jaffar Abdulrasool - 202300694)
+//
+//  Firestore layout:
+//    rooms/{CODE}          code, hostName, category, difficulty, maxPlayers, questionCount,
+//                          isPrivate, status, players: { uid: { name, isHost, isReady, score, joinedAt } }
+//    tournaments/{id}      name, code, hostID, hostName, date, category, maxPlayers, prize,
+//                          status, playedRounds, rounds: [ { id, quizTitle, questionCount } ],
+//                          players: { uid: { name, roundScores, joinedAt } }
+//
+
 import Foundation
 import FirebaseCore
 import FirebaseAuth
@@ -29,7 +43,7 @@ enum GameFirebaseError: LocalizedError {
 final class GameFirebase {
     static let shared = GameFirebase()
 
-    /// false in Xcode previews (Firebase is not set up there), so previews keep using sample data.
+    /// False in Xcode previews (Firebase is not set up there), so previews keep using sample data.
     static var isAvailable: Bool { FirebaseApp.app() != nil }
 
     private lazy var db = Firestore.firestore()
@@ -41,7 +55,7 @@ final class GameFirebase {
     // MARK: - Sign in
 
     /// Uses the account from Log In (F1). If nobody is logged in yet, signs in anonymously
-    /// so Rooms and Tournaments can still be tested on their own.
+    /// So Rooms and Tournaments can still be tested on their own.
     func signIn() async throws -> GamePlayerID {
         if let me, me.uid == Auth.auth().currentUser?.uid { return me }
 
@@ -123,7 +137,7 @@ final class GameFirebase {
     }
 
     /// "Play Again": my score goes back to 0, a player must press Ready again,
-    /// and the host moves the room back to the lobby.
+    /// And the host moves the room back to the lobby.
     func resetRoom(code: String, uid: String, isHost: Bool) async throws {
         var changes: [String: Any] = ["players.\(uid).score": 0]
         if isHost {
@@ -333,4 +347,3 @@ final class GameFirebase {
                           hostID: data["hostID"] as? String ?? "")
     }
 }
-

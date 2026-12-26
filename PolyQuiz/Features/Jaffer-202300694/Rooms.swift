@@ -3,7 +3,6 @@
 //  PolyQuiz
 //
 //  Feature 3: Real-Time Multiplayer Quiz Room (Jaffar Abdulrasool - 202300694)
-//  Sprint 3: rooms are saved in Firestore and update live on every phone (see GameFirebase.swift).
 //
 
 import SwiftUI
@@ -374,7 +373,7 @@ struct CreateRoomView: View {
     @State private var category: Room.Category = .general
     @State private var difficulty: Room.Difficulty = .medium
     @State private var maxPlayers = 4
-    @State private var questionCount = 10
+    @State private var questionCount = 5
     @State private var isPrivate = true
 
     var body: some View {
@@ -399,7 +398,9 @@ struct CreateRoomView: View {
                 }
 
                 field("Questions") {
-                    GameStepperRow(label: "Questions", value: $questionCount, range: 5...20)
+                    // never more than the category has
+                    GameStepperRow(label: "Questions", value: $questionCount,
+                                   range: 5...max(5, QuestionBank.count(for: category)))
                 }
 
                 Toggle("Private room (invite only)", isOn: $isPrivate)
@@ -417,6 +418,9 @@ struct CreateRoomView: View {
             .frame(maxWidth: .infinity)
         }
         .gameNavBar("Create Room")
+        .onChange(of: category) { _, category in
+            questionCount = min(questionCount, max(5, QuestionBank.count(for: category)))
+        }
     }
 
     private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -448,7 +452,7 @@ struct CreateRoomView: View {
 
 struct JoinRoomView: View {
     var availableRooms: [Room] = [Room.sample]
-    /// Sprint 3: finds the room in Firestore and joins it (nil = previews use availableRooms).
+    /// Finds the room in Firestore and joins it (nil = previews use availableRooms).
     var findRoom: ((String) async throws -> Room)? = nil
     var onJoined: (Room) -> Void = { _ in }
     var onCreateTapped: () -> Void = {}
@@ -737,7 +741,7 @@ struct LobbyView: View {
         }
         .fullScreenCover(isPresented: $showCountdown) {
             // sample data has only 5 questions, so never say more than that
-            CountdownView(questionCount: min(viewModel.room.questionCount, GameQuestion.samples.count)) {
+            CountdownView(questionCount: min(viewModel.room.questionCount, QuestionBank.count(for: viewModel.room.category))) {
                 showCountdown = false
                 onStart()
             }
@@ -847,8 +851,8 @@ struct LobbyView: View {
 
     private func mainAction() {
         if viewModel.isHost && viewModel.amReady {
-            viewModel.startGame()         // saved to Firestore, so all players start
-            showCountdown = true          // 3-2-1, then the game starts
+            viewModel.startGame()
+            showCountdown = true
         } else {
             viewModel.toggleReady()
         }
@@ -994,6 +998,13 @@ extension GameQuestion {
     ]
 }
 
+/// One answered question (`selected` is nil when the time ran out).
+struct GameAnswer: Hashable {
+    var question: String
+    var selected: String?
+    var correct: String
+}
+
 // MARK: - Game: ViewModel
 
 @Observable
@@ -1011,6 +1022,8 @@ final class GameViewModel {
     private(set) var score = 0
     private(set) var lastPoints = 0
     private(set) var answered = 0          // how many players answered this question
+    /// My answers, saved to my Profile history when the game ends.
+    private(set) var answers: [GameAnswer] = []
 
     init(questions: [GameQuestion] = GameQuestion.samples, timeLimit: Int = 15, playerCount: Int = 4) {
         self.questions = questions
@@ -1037,6 +1050,7 @@ final class GameViewModel {
         if timeLeft == 0 {
             lastPoints = 0
             phase = .timeUp
+            record(nil)
         }
     }
 
@@ -1057,6 +1071,13 @@ final class GameViewModel {
             lastPoints = 0
         }
         phase = .revealed
+        record(selected)
+    }
+
+    private func record(_ option: Int?) {
+        answers.append(GameAnswer(question: question.text,
+                                  selected: option.map { question.options[$0] },
+                                  correct: question.options[question.correctIndex]))
     }
 
     func nextQuestion() {
@@ -1133,6 +1154,7 @@ struct QuestionView: View {
                     Image(systemName: "xmark")
                         .font(.headline)
                         .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Leave game")
@@ -1266,7 +1288,6 @@ struct QuestionView: View {
     private func runPhase() async {
         switch viewModel.phase {
         case .answering:
-            // count down once per second
             while viewModel.phase == .answering {
                 try? await Task.sleep(for: .seconds(1))
                 if Task.isCancelled { return }
@@ -1491,6 +1512,7 @@ struct FinalResultsView: View {
     var onHome: () -> Void = {}
     var playAgainTitle = "Play Again"       // tournaments use other titles
     var homeTitle = "Back to Home"
+    var title = "WINNER!"                   // tournament rounds say "ROUND DONE!"
 
     @State private var appeared = false
     @State private var showRules = false
@@ -1543,7 +1565,7 @@ struct FinalResultsView: View {
                 .overlay(StarburstShape().stroke(Theme.ink, lineWidth: Theme.border))
 
             VStack(spacing: 10) {
-                Text("WINNER!")
+                Text(title)
                     .font(.system(size: 34, weight: .black, design: .rounded))
                     .foregroundStyle(.white)
                     .shadow(color: .black, radius: 0, x: 2, y: 2)
@@ -1579,6 +1601,9 @@ struct FinalResultsView: View {
             VStack(spacing: 0) {
                 Text(player?.name ?? "-")
                     .font(.caption.bold())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: 84)
                 Text(player?.score.formatted() ?? "")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -1590,6 +1615,7 @@ struct FinalResultsView: View {
 
     private var winnerLabel: String {
         guard let winner = ranked.first else { return "No results" }
+        if title != "WINNER!" { return "\(title.capitalized) \(winner.name), \(winner.score) points" }
         return "Winner: \(winner.name) with \(winner.score) points"
     }
 
@@ -1672,8 +1698,16 @@ struct GameFlowView: View {
     var homeTitle = "Back to Home"
     /// Called once with the final scores (tournaments save the round result).
     var onFinished: ([RoomPlayer]) -> Void = { _ in }
-    /// Sprint 3: a Firestore room. Scores come live from every phone instead of sample data.
+    /// A Firestore room. Scores come live from every phone instead of sample data.
     var lobby: LobbyViewModel?
+    /// The logged-in player (F1). nil in previews, so nothing is saved there.
+    @Environment(SessionStore.self) private var session: SessionStore?
+    private let category: Room.Category
+    private let difficulty: Room.Difficulty
+    private let resultTitle: String
+    @State private var gameID = UUID().uuidString
+    /// Kept here, not in the question screen, so the question can end behind the alert.
+    @State private var confirmQuit = false
 
     @State private var game: GameViewModel
     @State private var samplePlayers: [RoomPlayer]
@@ -1691,15 +1725,21 @@ struct GameFlowView: View {
          onPlayAgain: @escaping () -> Void = {},
          onHome: @escaping () -> Void = {},
          onFinished: @escaping ([RoomPlayer]) -> Void = { _ in },
-         lobby: LobbyViewModel? = nil) {
+         lobby: LobbyViewModel? = nil,
+         resultTitle: String = "WINNER!") {
         self.myName = myName
+        self.category = room.category
+        self.difficulty = room.difficulty
+        self.resultTitle = resultTitle
         self.lobby = lobby
         self.playAgainTitle = playAgainTitle
         self.homeTitle = homeTitle
         self.onPlayAgain = onPlayAgain
         self.onHome = onHome
         self.onFinished = onFinished
-        let questions = Array(GameQuestion.samples.prefix(room.questionCount))
+        // approved quizzes or the built-in bank, same order on every phone
+        let questions = QuestionBank.questions(category: room.category,
+                                               count: room.questionCount, seed: room.code)
         _game = State(initialValue: GameViewModel(questions: questions,
                                                   playerCount: room.players.count))
         _samplePlayers = State(initialValue: room.players.map { player in
@@ -1710,9 +1750,26 @@ struct GameFlowView: View {
     }
 
     var body: some View {
+        stageView
+            .alert("Leave the game?", isPresented: $confirmQuit) {
+                Button("Leave", role: .destructive) {
+                    // let the alert finish closing first, or the navigation back is ignored
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(350))
+                        onHome()
+                    }
+                }
+                Button("Keep Playing", role: .cancel) {}
+            } message: {
+                Text("You will leave this game and can't come back to it.")
+            }
+    }
+
+    @ViewBuilder
+    private var stageView: some View {
         switch stage {
         case .question:
-            QuestionView(viewModel: game, onQuestionDone: questionDone, onQuit: onHome)
+            QuestionView(viewModel: game, onQuestionDone: questionDone, onQuit: { confirmQuit = true })
         case .scores:
             LiveScoresView(questionNumber: game.index + 1,
                            correctAnswer: correctAnswerText,
@@ -1727,7 +1784,8 @@ struct GameFlowView: View {
                              onPlayAgain: onPlayAgain,
                              onHome: onHome,
                              playAgainTitle: playAgainTitle,
-                             homeTitle: homeTitle)
+                             homeTitle: homeTitle,
+                             title: resultTitle)
         }
     }
 
@@ -1758,10 +1816,27 @@ struct GameFlowView: View {
         if game.isLastQuestion {
             stage = .final
             onFinished(players)
+            saveToHistory()
         } else {
             game.nextQuestion()
             stage = .question
         }
+    }
+}
+
+extension GameFlowView {
+    /// Adds the finished game to my Profile history (Yusuf's GameRecorder, F2).
+    /// The place counts as a win only when other players played too.
+    private func saveToHistory() {
+        guard let session else { return }
+        let scores = players.map { $0.name == myName ? game.score : $0.score }
+        session.saveGame(gameID: gameID,
+                         category: category.rawValue,
+                         difficulty: difficulty.rawValue,
+                         answers: game.answers.map {
+                             AnsweredQuestion(question: $0.question, selected: $0.selected, correct: $0.correct)
+                         },
+                         place: GameResult.place(myScore: game.score, allScores: scores))
     }
 }
 
@@ -1789,7 +1864,7 @@ final class RoomsFlowViewModel {
 
     var isOnline: Bool { GameFirebase.isAvailable }
 
-    /// Sprint 3: Join Room looks the code up in Firestore and adds me to the room.
+    /// Join Room looks the code up in Firestore and adds me to the room.
     func findRoom(code: String) async throws -> Room {
         let room = try await firebase.joinRoom(code: code)
         if let me = firebase.me {
@@ -1864,6 +1939,8 @@ final class RoomsFlowViewModel {
 }
 
 struct RoomsFlowView: View {
+    /// Tells the Rooms tab when the first screen is showing (to show its picker).
+    var isAtRoot: Binding<Bool>? = nil
     @State private var flow = RoomsFlowViewModel()
 
     var body: some View {
@@ -1878,6 +1955,7 @@ struct RoomsFlowView: View {
         }
         .onChange(of: flow.path) { _, path in
             if path.isEmpty { flow.leaveRoom() }
+            isAtRoot?.wrappedValue = path.isEmpty
         }
         .alert("Could not create the room",
                isPresented: Binding(get: { flow.errorMessage != nil },
