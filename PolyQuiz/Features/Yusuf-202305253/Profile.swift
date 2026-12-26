@@ -386,7 +386,8 @@ struct EditProfileView: View {
                             .buttonStyle(SecondaryButtonStyle())
                     }
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 4))
+                    // Room on both sides, so the row doesn't cut the outline or the shadow.
+                    .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4))
                 }
             }
             .scrollContentBackground(.hidden)
@@ -2057,7 +2058,7 @@ private struct ActivityCalendarCard: View {
                 VStack(spacing: 2) {
                     Text(month.formatted(.dateTime.month(.wide).year()))
                         .font(.headline)
-                    Text("\(ActivityCalendar.activeDays(in: month, results: results, calendar: calendar)) days played")
+                    Text("\(ProfileViewModel.daysText(ActivityCalendar.activeDays(in: month, results: results, calendar: calendar))) played")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

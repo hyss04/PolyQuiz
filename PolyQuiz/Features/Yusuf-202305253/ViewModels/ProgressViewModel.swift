@@ -106,9 +106,11 @@ final class ProgressViewModel {
             .sorted { $0.accuracy > $1.accuracy }
     }
 
-    var strongest: CategoryScore? { categoryScores.first }
+    /// Both labels need at least two categories to compare: with one, "strongest" means nothing.
+    var strongest: CategoryScore? {
+        categoryScores.count > 1 ? categoryScores.first : nil
+    }
 
-    /// Only shown when there are at least two categories to compare.
     var needsWork: CategoryScore? {
         categoryScores.count > 1 ? categoryScores.last : nil
     }

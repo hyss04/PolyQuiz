@@ -100,10 +100,16 @@ struct ProgressTests {
         #expect(progress.needsWork?.name == "Memory")
     }
 
-    @Test func needsWorkOnlyWithTwoCategories() {
+    @Test func labelsOnlyWithTwoCategories() {
         let progress = ProgressViewModel(results: [TestData.game("Memory", score: 4)])
-        #expect(progress.strongest?.name == "Memory")
+        #expect(progress.strongest == nil)
         #expect(progress.needsWork == nil)
+    }
+
+    @Test func oneDayIsNotPlural() {
+        #expect(ProfileViewModel.daysText(0) == "0 days")
+        #expect(ProfileViewModel.daysText(1) == "1 day")
+        #expect(ProfileViewModel.daysText(2) == "2 days")
     }
 }
 
