@@ -7,30 +7,55 @@
 
 import SwiftUI
 
-/// Wires `BadgesView` to the session store and navigation.
+/// Wires `BadgesView` to the session store, the pin sheet, the detail
+/// screen and the "Badge unlocked!" modal.
 struct BadgesScreen: View {
     @Environment(AppSessionStore.self) private var session
-    @State private var selectedBadge: Badge?
+    @State private var pinTarget: Badge?
+    @State private var detailBadge: Badge?
+    @State private var showUnlocked = false
 
     var body: some View {
         BadgesView(
             badges: session.badges,
             newBadge: session.newBadge,
             level: session.currentUser?.level ?? 1,
-            onViewNew: { selectedBadge = $0 },
-            onSelect: { selectedBadge = $0 }
+            pinnedIDs: Set(session.pinnedBadgeIDs),
+            onViewNew: { _ in showUnlocked = true },
+            onSelect: { badge in
+                // Unlocked badges can be pinned; locked ones show their progress.
+                if badge.isUnlocked {
+                    pinTarget = badge
+                } else {
+                    detailBadge = badge
+                }
+            }
         )
         .pqNavigationBar("Badges")
-        .navigationDestination(item: $selectedBadge) { badge in
-            // TODO: replace with the Badge detail screen (and the pin sheet).
-            EmptyStateView(
-                icon: badge.isUnlocked ? badge.icon : "lock",
-                title: badge.title,
-                message: badge.summary
+        .toolbar(.hidden, for: .tabBar)
+        .navigationDestination(item: $detailBadge) { badge in
+            BadgeDetailView(badge: badge)
+        }
+        .sheet(item: $pinTarget) { badge in
+            PinBadgeSheet(
+                badge: badge,
+                pinState: BadgeRules.pinState(for: badge, pinnedIDs: session.pinnedBadgeIDs),
+                onConfirm: {
+                    session.togglePin(badge)
+                    pinTarget = nil
+                },
+                onCancel: { pinTarget = nil }
             )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.background)
-            .pqNavigationBar("Badge")
+            .presentationDetents([.height(340)])
+            .presentationDragIndicator(.visible)
+        }
+        .overlay {
+            if showUnlocked, let badge = session.newBadge {
+                BadgeUnlockedModal(badge: badge) {
+                    showUnlocked = false
+                    session.dismissNewBadge()
+                }
+            }
         }
     }
 }
@@ -39,6 +64,7 @@ struct BadgesView: View {
     let badges: [Badge]
     let newBadge: Badge?
     let level: Int
+    var pinnedIDs: Set<String> = []
     var onViewNew: (Badge) -> Void = { _ in }
     var onSelect: (Badge) -> Void = { _ in }
 
@@ -62,7 +88,9 @@ struct BadgesView: View {
 
                 LazyVGrid(columns: columns, spacing: Theme.Spacing.md) {
                     ForEach(badges) { badge in
-                        BadgeTile(badge: badge) { onSelect(badge) }
+                        BadgeTile(badge: badge, isPinned: pinnedIDs.contains(badge.id)) {
+                            onSelect(badge)
+                        }
                     }
                 }
                 .padding(.top, Theme.Spacing.xs)
@@ -111,22 +139,13 @@ struct BadgesView: View {
 
 struct BadgeTile: View {
     let badge: Badge
+    var isPinned: Bool = false
     var action: () -> Void = {}
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: Theme.Spacing.xs + 2) {
-                ZStack {
-                    Circle()
-                        .fill(badge.isUnlocked ? Theme.cyan : Theme.muted.opacity(0.6))
-                    Circle()
-                        .stroke(Theme.ink, lineWidth: Theme.border)
-
-                    Image(systemName: badge.isUnlocked ? badge.icon : "lock")
-                        .font(.title3)
-                        .foregroundStyle(badge.isUnlocked ? Theme.ink : .secondary)
-                }
-                .frame(width: 52, height: 52)
+                BadgeIcon(badge: badge, size: 52)
 
                 Text(badge.title)
                     .font(.caption.bold())
@@ -140,15 +159,34 @@ struct BadgeTile: View {
                 fill: badge.isUnlocked ? Theme.surface : Theme.muted.opacity(0.3),
                 shadow: badge.isUnlocked
             )
+            .overlay(alignment: .topTrailing) {
+                if isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.navy)
+                        .padding(6)
+                }
+            }
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("\(badge.title), \(badge.isUnlocked ? "unlocked" : "locked")"))
+        .accessibilityLabel(Text(accessibilityText))
+    }
+
+    private var accessibilityText: String {
+        var text = "\(badge.title), \(badge.isUnlocked ? "unlocked" : "locked")"
+        if isPinned { text += ", pinned to profile" }
+        return text
     }
 }
 
 #Preview("Badges view") {
-    BadgesView(badges: Badge.samples, newBadge: Badge.samples.first, level: 5)
+    BadgesView(
+        badges: Badge.samples,
+        newBadge: Badge.samples.first,
+        level: 5,
+        pinnedIDs: ["10wins"]
+    )
 }
 
 #Preview("Badges screen") {

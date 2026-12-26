@@ -10,10 +10,12 @@
 import SwiftUI
 
 struct RootView: View {
-    @State private var selectedTab: AppTab = .practice
+    @Environment(AppSessionStore.self) private var session
 
     var body: some View {
-        TabView(selection: $selectedTab) {
+        @Bindable var session = session
+
+        TabView(selection: $session.selectedTab) {
             PlaceholderTab(
                 tab: .home,
                 message: "Home screen plugs in here."
@@ -96,7 +98,7 @@ private struct PracticeTab: View {
 // MARK: - Profile tab (temporary)
 
 /// Yusuf's Profile screen will replace this. Until then it is the way
-/// to reach Badges (and later Level & XP) from the tab bar.
+/// to reach Level & XP and Badges from the tab bar.
 private struct ProfileTab: View {
     var body: some View {
         NavigationStack {
@@ -106,6 +108,10 @@ private struct ProfileTab: View {
                     title: "Profile",
                     message: "The Profile screen plugs in here."
                 )
+
+                NavigationLink("Level & XP") { LevelXPScreen() }
+                    .buttonStyle(PQPrimaryButtonStyle())
+                    .padding(.horizontal, Theme.Spacing.md)
 
                 NavigationLink("Badges") { BadgesScreen() }
                     .buttonStyle(PQPrimaryButtonStyle())

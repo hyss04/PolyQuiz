@@ -44,6 +44,19 @@ enum XPRules {
         }
     }
 
+    // MARK: Unlocks (placeholder list from the Level & XP screen)
+    struct Unlock: Identifiable, Equatable {
+        let level: Int
+        let reward: String
+        var id: Int { level }
+    }
+
+    static let unlocks: [Unlock] = [
+        Unlock(level: 5, reward: "Avatar: Explorer"),
+        Unlock(level: 6, reward: "Title: Quiz Master"),
+        Unlock(level: 8, reward: "Avatar frame")
+    ]
+
     struct Progress: Equatable {
         let level: Int
         let xp: Int
