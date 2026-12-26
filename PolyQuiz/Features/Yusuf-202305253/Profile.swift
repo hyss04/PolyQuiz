@@ -32,7 +32,8 @@ enum ProfileRoute: Hashable {
 /// The Profile tab: avatar, stats, badges and quiz history.
 struct ProfileView: View {
     /// Opens the Practice tab ("Play your first game", "Practice this category").
-    var onPlay: () -> Void = {}
+    /// Opens Practice, on a category when the button names one.
+    var onPlay: (PracticeRequest?) -> Void = { _ in }
 
     @Environment(SessionStore.self) private var session
     @State private var profile = ProfileViewModel()
@@ -218,7 +219,7 @@ struct ProfileView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else if profile.results.isEmpty {
-                EmptyHistoryCard(onPlay: onPlay)
+                EmptyHistoryCard(onPlay: { onPlay(nil) })
             } else {
                 LazyVStack(spacing: 12) {
                     ForEach(profile.recentResults) { result in
@@ -267,19 +268,19 @@ struct ProfileView: View {
         case .changePassword:
             ChangePasswordView { settings.banner = .passwordChanged }
         case .progress:
-            MyProgressView(results: profile.results, onPractice: onPlay)
+            MyProgressView(results: profile.results, onPractice: { onPlay(nil) })
         case .history:
-            HistoryView(profile: profile, onPractice: onPlay)
+            HistoryView(profile: profile, onPractice: { onPlay(nil) })
         case .review(let result):
-            GameReviewView(result: result, onPractice: onPlay)
+            GameReviewView(result: result, onPractice: { onPlay(.category(result.category)) })
         case .notifications:
             NotificationsView()
         case .publicProfile(let userID):
             PublicProfileView(userID: userID)
         case .mistakes:
-            MistakesView(profile: profile, onPractice: onPlay)
+            MistakesView(profile: profile, onPractice: { onPlay(.category($0)) })
         case .recap:
-            MonthlyRecapView(profile: profile, onPractice: onPlay)
+            MonthlyRecapView(profile: profile, onPractice: { onPlay(nil) })
         }
     }
 }
@@ -2178,7 +2179,7 @@ private struct ActivityCalendarCard: View {
 /// correctly in a later game.
 struct MistakesView: View {
     let profile: ProfileViewModel
-    var onPractice: () -> Void = {}
+    var onPractice: (String) -> Void = { _ in }
     @State private var viewModel = MistakesViewModel()
     @Environment(\.dismiss) private var dismiss
 
@@ -2221,7 +2222,7 @@ struct MistakesView: View {
                                 .font(.headline)
                                 .foregroundStyle(Theme.ink)
                             Spacer()
-                            Button("Practice these", action: onPractice)
+                            Button("Practice these") { onPractice(section.category) }
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Color.navyLink)
                                 .frame(minHeight: 44)

@@ -20,7 +20,7 @@ Code: `PolyQuiz/Features/Yusuf-202305253/`.
 | Area | Screens |
 |------|---------|
 | Registration & Login | Sign Up (name, email, password + confirm, role, **agree to the Terms of Service** — required, readable again from Settings), Log In, field errors, wrong password, Forgot password + "Check your inbox", "Waiting for admin approval" for Quiz Creator / Challenge Host (with "Continue as Player"). The user stays logged in between launches. Admin accounts get an **Admin** tab in place of Ranks (placeholder until Feature 10). |
-| Home | Greeting, daily challenge with a day streak, Join / Create Room, categories, live tournaments (empty until Feature 9), bell with an unread dot, avatar. |
+| Home | Greeting, daily challenge with a day streak, Join / Create Room, categories (Play now and the categories send the chosen category to Practice), live tournaments (empty until Feature 9), bell with an unread dot, avatar. |
 | Profile | Photo, stats (games played, win rate, average score, streaks, questions, accuracy), milestone badges, Share my progress, quiz history → All Games (search, filters, grouped by month) → Game Review, My Progress (Swift Charts: week / month / all-time, by category, activity calendar), My Mistakes (every wrong answer by category, To fix / All), weekly goal ring, Monthly Recap ("Your December": games, accuracy, days played, strongest category, best game, change since last month, share image), Notifications (All / Unread, swipe to delete, read all). Everything updates live from Firestore. |
 | Account | Settings (gear on Profile) opens Edit Profile (photo, username, favourite categories; asks before discarding changes) and Notifications, plus email verification, change email, daily reminder + time, weekly goal, Dark mode (Automatic / Light / Dark), "Show my stats to other players", Change Password, Delete account. |
 | Public profile | Read-only profile of any player (photo, name, role, favourites, stats, badges; never the email). Open it with `PublicProfileView(userID:)` from the leaderboard or rooms; "How others see you" on Profile shows your own. |
@@ -96,7 +96,7 @@ Other screens read the logged-in user with `@Environment(SessionStore.self) var 
 
 ### Tests
 
-`PolyQuizTests/` uses Swift Testing (102 tests): email / password validation, Sign Up and Change Password rules,
+`PolyQuizTests/` uses Swift Testing (106 tests): email / password validation, Sign Up and Change Password rules,
 profile stats, streaks and badges, All Games filters and month groups, My Progress bars and categories, notification
 filter and read-all, daily streak and category, photo crop maths, Cloudinary image addresses, the share image, and
 Edit Profile (fake uploader, discard check), reminder planning, public profile stats and the widget's day rollover, mistakes (fixed / repeated), the activity
@@ -108,6 +108,8 @@ calendar grid, weekly goal counting, the private stats version, the monthly reca
   API secret, which the app must not contain).
 - The app is in English only (the language option from the Figma was removed).
 - Practice, Rooms and Ranks tabs show placeholders until their owners' screens are merged.
+- Home, Game Review and My Mistakes pass a `PracticeRequest` (category, number of questions, start now) to the Practice
+  tab. It opens the quiz once the Practice screen reads `$practiceRequest` in `ContentView`.
 - The widget uses an App Group. The simulator needs nothing extra; on a real iPhone the signing team must have the
   App Group `group.Polytechnic.PolyQuiz` (Signing & Capabilities in Xcode).
 - `publicStats` is updated when the player opens the app, so another player sees the numbers from that player's last visit.

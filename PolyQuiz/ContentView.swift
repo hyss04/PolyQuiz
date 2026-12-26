@@ -92,15 +92,18 @@ enum AppTab: Hashable {
 
 private struct MainTabView: View {
     @State private var selection: AppTab = .home
+    /// The category Practice should open, set by Home and Profile buttons.
+    @State private var practiceRequest: PracticeRequest?
     @Environment(SessionStore.self) private var session
 
     var body: some View {
         TabView(selection: $selection) {
             Tab("Home", systemImage: "house", value: .home) {
-                HomeView(onOpen: { selection = $0 })
+                HomeView(onOpen: { selection = $0 }, onPractice: openPractice)
             }
             Tab("Practice", systemImage: "list.bullet.rectangle", value: .practice) {
-                ComingSoonView(title: "Practice", owner: "Hasan — Feature 4")
+                // Hasan's Practice goes here and takes `$practiceRequest` (see PracticeRequest.swift).
+                ComingSoonView(title: "Practice", owner: "Hasan — Feature 4", detail: practiceRequest?.category)
             }
             Tab("Rooms", systemImage: "door.left.hand.open", value: .rooms) {
                 ComingSoonView(title: "Rooms", owner: "Jaffar — Feature 3")
@@ -117,10 +120,15 @@ private struct MainTabView: View {
                 }
             }
             Tab("Profile", systemImage: "person", value: .profile) {
-                ProfileView(onPlay: { selection = .practice })
+                ProfileView(onPlay: openPractice)
             }
         }
         .tint(Color.navyLink)   // navy, cyan in dark mode
+    }
+
+    private func openPractice(_ request: PracticeRequest?) {
+        practiceRequest = request
+        selection = .practice
     }
 }
 
@@ -128,6 +136,7 @@ private struct MainTabView: View {
 private struct ComingSoonView: View {
     let title: String
     let owner: String
+    var detail: String?
     @Environment(SessionStore.self) private var session
 
     var body: some View {
@@ -136,7 +145,7 @@ private struct ComingSoonView: View {
             Spacer()
             StatusMessage(icon: "hammer", iconColor: Theme.ink, fill: Theme.highlight,
                           title: title == "Home" ? "Hi, \(session.user?.name ?? "there")" : "Coming soon",
-                          message: owner)
+                          message: [detail, owner].compactMap(\.self).joined(separator: "\n"))
             Spacer()
         }
         .padding(.bottom, 24)
