@@ -63,7 +63,9 @@ Other screens read the logged-in user with `@Environment(SessionStore.self) var 
   Results are private to their owner, so each player's app also keeps a small `publicStats` summary on their own
   `users/{uid}` document (games, wins, accuracy, best streak…), which is what the public profile reads. If the player turns off "Show my stats to other players", only
   badge-level information is written there (`PublicStats.privateVersion()`).
-  Practice and Rooms save a finished game with `ProfileService().save(result, for: uid)`; the Profile stats,
+  Practice, Rooms and Tournaments save a finished game with one call, `session.saveGame(category:difficulty:answers:place:)`
+  (`ViewModels/GameRecorder.swift`). It counts the score from the answers, updates the public stats, reminder and widget,
+  and keeps the game on the phone if there is no connection (Firestore sends it later). The Profile stats,
   history, progress and Home streak update straight away (Firestore snapshot listeners wrapped in `AsyncThrowingStream`).
 - **Cloudinary** — profile pictures only (the brief allows Cloudinary for media). The photo is cropped to
   512 × 512 on the phone and uploaded with **one `URLSession` request** to an *unsigned* upload preset, so there is
@@ -94,11 +96,11 @@ Other screens read the logged-in user with `@Environment(SessionStore.self) var 
 
 ### Tests
 
-`PolyQuizTests/` uses Swift Testing (95 tests): email / password validation, Sign Up and Change Password rules,
+`PolyQuizTests/` uses Swift Testing (102 tests): email / password validation, Sign Up and Change Password rules,
 profile stats, streaks and badges, All Games filters and month groups, My Progress bars and categories, notification
 filter and read-all, daily streak and category, photo crop maths, Cloudinary image addresses, the share image, and
 Edit Profile (fake uploader, discard check), reminder planning, public profile stats and the widget's day rollover, mistakes (fixed / repeated), the activity
-calendar grid, weekly goal counting, the private stats version, the monthly recap (month filter, comparison, days in a row, strongest category), the dark mode setting and the Terms of Service check — no network needed.
+calendar grid, weekly goal counting, the private stats version, the monthly recap (month filter, comparison, days in a row, strongest category), the dark mode setting, the Terms of Service check and saving a finished game (score, place, offline) — no network needed.
 
 ### Known limits
 

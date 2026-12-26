@@ -7,8 +7,8 @@
 //  Data shown on the Profile screens. Stored in Firestore under the user's document:
 //      users/{uid}/results/{id}        one finished game (written by Practice / Rooms / Tournaments)
 //      users/{uid}/notifications/{id}  messages for the user (written by other features)
-//  The results format is a proposal for the team: Practice (Hasan) and Rooms (Jaffar)
-//  save a GameResult when a game ends, and the Profile reads it from here.
+//  Practice (Hasan) and Rooms (Jaffar) save a game with `session.saveGame(…)` when it ends
+//  (see GameRecorder.swift), and the Profile reads it from here.
 //
 
 import Foundation
