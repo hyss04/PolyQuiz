@@ -1,0 +1,46 @@
+//
+//  DailyQuestionSet.swift
+//  PolyQuiz
+//
+//  Created by Hasan Helal on 28/12/2026.
+//
+//  "Same for everyone": the questions depend only on the date, so every
+//  device gets the same 5 on the same day. Replace with a server-chosen
+//  set (Firestore) later.
+//
+
+import Foundation
+
+enum DailyQuestionSet {
+    static func questions(
+        for date: Date,
+        count: Int = 5,
+        calendar: Calendar = .current
+    ) -> [QuizQuestion] {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        let seed = UInt64((parts.year ?? 0) * 10_000 + (parts.month ?? 0) * 100 + (parts.day ?? 0))
+        var generator = SeededGenerator(seed: seed)
+
+        // Sort first: question ids change on every launch, prompts don't,
+        // so the starting order (and therefore the shuffle) is identical everywhere.
+        let ordered = SampleQuestionBank.all.sorted { $0.prompt < $1.prompt }
+        return Array(ordered.shuffled(using: &generator).prefix(count))
+    }
+}
+
+/// Small deterministic random generator (SplitMix64).
+struct SeededGenerator: RandomNumberGenerator {
+    private var state: UInt64
+
+    init(seed: UInt64) {
+        state = seed
+    }
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
