@@ -96,7 +96,7 @@ Other screens read the logged-in user with `@Environment(SessionStore.self) var 
 
 ### Tests
 
-`PolyQuizTests/` uses Swift Testing (113 tests): email / password validation, Sign Up and Change Password rules,
+`PolyQuizTests/` uses Swift Testing (121 tests): email / password validation, Sign Up and Change Password rules,
 profile stats, streaks and badges, All Games filters and month groups, My Progress bars and categories, notification
 filter and read-all, daily streak and category, photo crop maths, Cloudinary image addresses, the share image, and
 Edit Profile (fake uploader, discard check), reminder planning, public profile stats and the widget's day rollover, mistakes (fixed / repeated), the activity
@@ -107,7 +107,7 @@ calendar grid, weekly goal counting, the private stats version, the monthly reca
 - Deleting an account removes its Firestore data and login, but not its Cloudinary picture (that needs the
   API secret, which the app must not contain).
 - The app is in English only (the language option from the Figma was removed).
-- Practice and Ranks tabs show placeholders until their owners' screens are merged.
+- The Practice tab shows a placeholder until its owner's screen is merged.
 - Home, Game Review and My Mistakes pass a `PracticeRequest` (category, number of questions, start now) to the Practice
   tab. It opens the quiz once the Practice screen reads `$practiceRequest` in `ContentView`.
 - The widget uses an App Group. The simulator needs nothing extra; on a real iPhone the signing team must have the
@@ -159,3 +159,21 @@ admin) and at least two players. `RoomTests` covers typed numbers, lost connecti
 
 - Friends in "Invite Friends" are sample names; share the room code instead.
 - Reading approved quizzes needs a Firestore read rule for `quizzes`; until then the built-in questions are used.
+
+## Leaderboard & AI Question Generator (Hussain — 202408775)
+
+| Screen | What it does |
+|---|---|
+| Leaderboard (Ranks tab) | Ranks players by Global, Friends or Category, and by week, month or all time. Search, top-three podium, and tap a player to see their profile or add them as a friend. |
+| AI Generator (Home, Quiz Creators only) | Writes questions about a topic with Gemini (Firebase AI Logic). Each question can be generated again, then the quiz is saved to `quizzes` as Pending for an admin to approve. |
+
+- **Points:** 100 for each correct answer in any saved game. The week starts on Monday, Bahrain time.
+- **Data:** each player's app saves its own totals in `users/{uid}.leaderboard`, because other players can't read
+  someone's games. Friends are the ids in `users/{uid}.friendIDs`.
+- **Privacy:** players who turn off "Show my stats to other players" are not listed.
+- **AI on a simulator:** App Check needs the simulator's debug token, registered in the Firebase console.
+
+### Known limits
+
+- A player's weekly, monthly and category points appear after they open this version of the app once.
+- Adding a friend is one-sided: the other player isn't asked to accept.

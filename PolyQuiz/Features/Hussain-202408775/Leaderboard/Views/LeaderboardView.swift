@@ -3,14 +3,15 @@ import Combine
 
 struct PolyLeaderboardView: View {
     @StateObject private var viewModel = PolyLeaderboardViewModel()
+    @Environment(SessionStore.self) private var session
 
-    private let cyan = Color(red: 0.20, green: 0.85, blue: 0.96)
-    private let navy = Color(red: 0.11, green: 0.17, blue: 0.36)
+    private let cyan = Theme.cyan
+    private let navy = Theme.navy
 
     var body: some View {
         NavigationStack {
             ZStack {
-                Color(.systemGroupedBackground).ignoresSafeArea()
+                Theme.background.ignoresSafeArea()
 
                 VStack(spacing: 12) {
                     scopePicker
@@ -20,6 +21,13 @@ struct PolyLeaderboardView: View {
                         categoryStrip
                     }
 
+                    if let reset = viewModel.period.resetText() {
+                        Text(reset)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
                     searchBar
 
                     contentBody
@@ -27,34 +35,46 @@ struct PolyLeaderboardView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
 
-                if viewModel.showWeeklyChampionModal {
-                    weeklyChampionOverlay
+                if viewModel.showChampion, let champion = viewModel.entries.first {
+                    championOverlay(champion)
                 }
             }
             .navigationTitle("Leaderboard")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        viewModel.showWeeklyChampionModal = true
+                        viewModel.showChampion = true
                     } label: {
                         Image(systemName: "trophy.fill")
-                            .foregroundStyle(navy)
                     }
+                    .accessibilityLabel("Show the leader")
+                    .disabled(viewModel.entries.isEmpty)
                 }
             }
             .sheet(item: $viewModel.selectedPlayer) { player in
                 PlayerQuickSheet(
                     player: player,
-                    requestSent: viewModel.sentRequestNames.contains(player.name),
-                    onAddFriend: { viewModel.sendFriendRequest(to: player.name) }
+                    isFriend: viewModel.isFriend(player.id),
+                    onToggleFriend: { await viewModel.toggleFriend(player.id) }
                 )
             }
-            .task {
-                if viewModel.entries.isEmpty {
-                    viewModel.load()
-                }
+            .alert(
+                "Something went wrong",
+                isPresented: Binding(
+                    get: { viewModel.errorMessage != nil && viewModel.selectedPlayer == nil },
+                    set: { if !$0 { viewModel.errorMessage = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(viewModel.errorMessage ?? "")
             }
+            .task(id: session.user?.id) { await reload() }
         }
+    }
+
+    private func reload() async {
+        if let uid = session.user?.id { await viewModel.load(userID: uid) }
     }
 
     private var scopePicker: some View {
@@ -63,16 +83,15 @@ struct PolyLeaderboardView: View {
                 let active = viewModel.scope == item
                 Button {
                     viewModel.scope = item
-                    viewModel.load()
                 } label: {
                     Text(item.rawValue)
                         .font(.subheadline.weight(.bold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(active ? Color.black : Color.white)
-                        .foregroundStyle(active ? Color.white : Color.black)
+                        .background(active ? Theme.ink : Theme.surface)
+                        .foregroundStyle(active ? Theme.background : Theme.ink)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.black, lineWidth: 1.8))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.ink, lineWidth: 1.8))
                 }
             }
         }
@@ -84,16 +103,15 @@ struct PolyLeaderboardView: View {
                 let active = viewModel.period == p
                 Button {
                     viewModel.period = p
-                    viewModel.load()
                 } label: {
                     Text(p.rawValue)
                         .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
-                        .background(active ? cyan.opacity(0.35) : Color.white)
-                        .foregroundStyle(.black)
+                        .background(active ? cyan.opacity(0.35) : Theme.surface)
+                        .foregroundStyle(Theme.ink)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.black, lineWidth: 1.5))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.ink, lineWidth: 1.5))
                 }
             }
         }
@@ -107,21 +125,17 @@ struct PolyLeaderboardView: View {
                         let selected = viewModel.selectedCategory == cat
                         Button(cat.rawValue) {
                             viewModel.selectedCategory = cat
-                            viewModel.load()
                         }
                         .font(.caption.weight(.bold))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(selected ? navy : Color.white)
-                        .foregroundStyle(selected ? .white : .black)
+                        .background(selected ? navy : Theme.surface)
+                        .foregroundStyle(selected ? .white : Theme.ink)
                         .clipShape(Capsule())
-                        .overlay(Capsule().stroke(Color.black, lineWidth: 1.5))
+                        .overlay(Capsule().stroke(Theme.ink, lineWidth: 1.5))
                     }
                 }
             }
-            Text(viewModel.selectedCategory.resetCountdownText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -136,9 +150,9 @@ struct PolyLeaderboardView: View {
             }
         }
         .padding(10)
-        .background(Color.white)
+        .background(Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.black, lineWidth: 1.5))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.ink, lineWidth: 1.5))
     }
 
     @ViewBuilder
@@ -157,8 +171,7 @@ struct PolyLeaderboardView: View {
                 Text("Couldn't load rankings").font(.headline)
                 Text(message).font(.subheadline).foregroundStyle(.secondary)
                 Button("Retry") {
-                    viewModel.simulateNetworkError = false
-                    viewModel.load()
+                    Task { await reload() }
                 }
                 .buttonStyle(.borderedProminent)
                 Spacer()
@@ -178,25 +191,23 @@ struct PolyLeaderboardView: View {
                         podiumSection(viewModel.podiumEntries)
                     }
                     ForEach(viewModel.filteredEntries) { entry in
-                        PolyRankRowView(entry: entry)
-                            .onTapGesture {
-                                viewModel.selectedPlayer = entry
-                            }
+                        Button { viewModel.selectedPlayer = entry } label: { PolyRankRowView(entry: entry) }
+                            .buttonStyle(.plain)
                     }
                 }
                 .padding(.bottom, 24)
             }
             .refreshable {
-                viewModel.load()
+                await reload()
             }
         }
     }
 
     private func podiumSection(_ topThree: [PolyRankEntry]) -> some View {
         HStack(alignment: .bottom, spacing: 10) {
-            podiumColumn(entry: topThree[1], height: 78, fill: .white)
+            podiumColumn(entry: topThree[1], height: 78, fill: Theme.surface)
             podiumColumn(entry: topThree[0], height: 104, fill: cyan)
-            podiumColumn(entry: topThree[2], height: 64, fill: .white)
+            podiumColumn(entry: topThree[2], height: 64, fill: Theme.surface)
         }
         .padding(.vertical, 6)
     }
@@ -206,9 +217,9 @@ struct PolyLeaderboardView: View {
             Text(String(entry.name.prefix(1)))
                 .font(.headline.bold())
                 .frame(width: 36, height: 36)
-                .background(Color.white)
+                .background(Theme.surface)
                 .clipShape(Circle())
-                .overlay(Circle().stroke(Color.black, lineWidth: 1.8))
+                .overlay(Circle().stroke(Theme.ink, lineWidth: 1.8))
 
             Text(entry.name)
                 .font(.caption.bold())
@@ -218,52 +229,42 @@ struct PolyLeaderboardView: View {
                 Text("#\(entry.rank)").font(.headline.bold())
                 Text("\(entry.points) pts").font(.caption2)
             }
+            .foregroundStyle(fill == cyan ? Color.black : Theme.ink)
             .frame(maxWidth: .infinity)
             .frame(height: height)
             .background(fill)
             .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.black, lineWidth: 1.8))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.ink, lineWidth: 1.8))
         }
     }
 
-    private var weeklyChampionOverlay: some View {
+    private func championOverlay(_ champion: PolyRankEntry) -> some View {
         ZStack {
             Color.black.opacity(0.45).ignoresSafeArea()
             VStack(spacing: 14) {
                 Image(systemName: "trophy.fill")
                     .font(.system(size: 44))
-                    .foregroundStyle(navy)
-                Text("Weekly Champion!")
+                    .foregroundStyle(Theme.warning)
+                Text(champion.isCurrentUser ? "You're in the lead!" : "\(champion.name) is in the lead")
                     .font(.title2.bold())
-                Text("You finished #\(viewModel.currentUserEntry?.rank ?? 3) this week")
+                    .multilineTextAlignment(.center)
+                Text("\(viewModel.period.rawValue) · \(champion.points) pts")
                     .foregroundStyle(.secondary)
-                HStack(spacing: 10) {
-                    Text("+150 XP")
-                        .font(.caption.bold())
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(cyan.opacity(0.4))
-                        .clipShape(Capsule())
-                    Text("Top 3 title")
-                        .font(.caption.bold())
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Color.orange.opacity(0.35))
-                        .clipShape(Capsule())
+                if let me = viewModel.currentUserEntry, me.id != champion.id {
+                    Text("You're #\(me.rank) with \(me.points) pts")
+                        .font(.subheadline.bold())
                 }
-                Button("Awesome!") {
-                    viewModel.showWeeklyChampionModal = false
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
-                .background(navy)
-                .foregroundStyle(.white)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                Button("OK") { viewModel.showChampion = false }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(navy)
+                    .foregroundStyle(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
             }
             .padding(20)
-            .background(Color.white)
+            .background(Theme.surface)
             .clipShape(RoundedRectangle(cornerRadius: 20))
-            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.black, lineWidth: 2))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Theme.ink, lineWidth: 2))
             .padding(24)
         }
     }
@@ -271,4 +272,5 @@ struct PolyLeaderboardView: View {
 
 #Preview {
     PolyLeaderboardView()
+        .environment(SessionStore.preview)
 }
