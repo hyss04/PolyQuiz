@@ -19,7 +19,7 @@ enum DailyQuestionSet {
     ) -> [QuizQuestion] {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         let seed = UInt64((parts.year ?? 0) * 10_000 + (parts.month ?? 0) * 100 + (parts.day ?? 0))
-        var generator = SeededGenerator(seed: seed)
+        var generator = DailySeededGenerator(seed: seed)
 
         // Sort first: question ids change on every launch, prompts don't,
         // so the starting order (and therefore the shuffle) is identical everywhere.
@@ -29,7 +29,7 @@ enum DailyQuestionSet {
 }
 
 /// Small deterministic random generator (SplitMix64).
-struct SeededGenerator: RandomNumberGenerator {
+struct DailySeededGenerator: RandomNumberGenerator {
     private var state: UInt64
 
     init(seed: UInt64) {

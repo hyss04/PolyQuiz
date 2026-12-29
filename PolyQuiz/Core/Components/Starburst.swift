@@ -8,7 +8,7 @@
 
 import SwiftUI
 
-struct StarburstShape: Shape {
+struct BadgeStarburstShape: Shape {
     var points: Int = 14
     var innerRatio: CGFloat = 0.72
 
@@ -46,8 +46,8 @@ struct StarburstBadge: View {
             let side = min(geo.size.width, geo.size.height)
 
             ZStack {
-                StarburstShape().fill(Theme.cyan)
-                StarburstShape().stroke(Theme.ink, style: StrokeStyle(lineWidth: 3, lineJoin: .round))
+                BadgeStarburstShape().fill(Theme.cyan)
+                BadgeStarburstShape().stroke(Theme.ink, style: StrokeStyle(lineWidth: 3, lineJoin: .round))
 
                 Circle()
                     .fill(Theme.surface)

@@ -96,7 +96,7 @@ Other screens read the logged-in user with `@Environment(SessionStore.self) var 
 
 ### Tests
 
-`PolyQuizTests/` uses Swift Testing (106 tests): email / password validation, Sign Up and Change Password rules,
+`PolyQuizTests/` uses Swift Testing (123 tests): email / password validation, Sign Up and Change Password rules,
 profile stats, streaks and badges, All Games filters and month groups, My Progress bars and categories, notification
 filter and read-all, daily streak and category, photo crop maths, Cloudinary image addresses, the share image, and
 Edit Profile (fake uploader, discard check), reminder planning, public profile stats and the widget's day rollover, mistakes (fixed / repeated), the activity
@@ -107,12 +107,77 @@ calendar grid, weekly goal counting, the private stats version, the monthly reca
 - Deleting an account removes its Firestore data and login, but not its Cloudinary picture (that needs the
   API secret, which the app must not contain).
 - The app is in English only (the language option from the Figma was removed).
-- Practice, Rooms and Ranks tabs show placeholders until their owners' screens are merged.
+- The Practice tab shows a placeholder until its owner's screen is merged.
 - Home, Game Review and My Mistakes pass a `PracticeRequest` (category, number of questions, start now) to the Practice
   tab. It opens the quiz once the Practice screen reads `$practiceRequest` in `ContentView`.
 - The widget uses an App Group. The simulator needs nothing extra; on a real iPhone the signing team must have the
   App Group `group.Polytechnic.PolyQuiz` (Signing & Capabilities in Xcode).
 - `publicStats` is updated when the player opens the app, so another player sees the numbers from that player's last visit.
+
+## Rooms & Tournaments (Jaffar — 202300694)
+
+Features 3 (Real-Time Multiplayer Quiz Room) and 9 (Tournaments) of the design document.
+Code: `PolyQuiz/Features/Jaffer-202300694/`. Both open from the **Rooms** tab; Join Room and Create Room on Home open it too.
+
+### What they do
+
+| Area | Screens |
+|------|---------|
+| Rooms | Create Room (category, difficulty, max players 2–8 and number of questions, typed or with − / +), a 4-character room code, Join Room, live lobby with Ready, 3-2-1 countdown, timed questions, live scores, final results with a podium, Play Again. |
+| Tournaments (player) | Upcoming / Live / Finished lists, details, join and leave, play the live round, standings, winners. |
+| My Tournaments (Challenge Host and Admin) | Create and edit (name, date, category, max players, 1–5 rounds, prize), publish, start, next round, announce winners, cancel. |
+
+- **The host controls a room:** the host starts the game and opens each next question for every phone, once all players have finished the current one.
+- **Lost connections:** every phone sends a heartbeat every 8 seconds. A player who is silent for about 25 seconds is
+  removed so the game can go on. If the host is silent or leaves, the room closes and the players are told.
+- **Scoring:** 100 points for a correct answer plus up to 50 for speed, so 150 at most for each question.
+- Leaving a game or a tournament asks for confirmation. Finished games are saved to the player's Profile history.
+
+### Architecture (MVVM)
+
+- `Rooms.swift` — room models, `LobbyViewModel`, `GameViewModel`, `RoomsFlowViewModel` (navigation) and the room screens.
+- `Tournaments.swift` — tournament models, view models and screens. Tournament rounds reuse the game screens from Rooms;
+  each player plays a round alone, so the next question opens by itself.
+- `GameFirebase.swift` — every Firestore read and write for both features (snapshot listeners for live updates).
+- `QuestionBank.swift` — approved quizzes from Firestore, or 60 built-in questions while there are none. The room code is
+  the seed of the shuffle, so every phone gets the same questions in the same order.
+- `PlayHub.swift` — switches between Rooms, Tournaments and My Tournaments.
+
+### Data
+
+- `rooms/{code}` — settings, `status`, `currentQuestion` and a `players` map (name, ready, score, progress, heartbeat).
+- `tournaments/{id}` — details, rounds, `status`, `playedRounds` and a `players` map with the score of each round.
+- **Security rules:** only logged-in users can use rooms and tournaments. A tournament is created and deleted only by its host.
+
+### Try it
+
+Run the app on two simulators with two different accounts. Create a room on one, join with the code on the other, press
+**I'm Ready** on both, then **Start Game** on the host's phone. A tournament needs a Challenge Host account (approved by an
+admin) and at least two players. `RoomTests` covers typed numbers, lost connections and the question order.
+
+### Known limits
+
+- Friends in "Invite Friends" are sample names; share the room code instead.
+- Reading approved quizzes needs a Firestore read rule for `quizzes`; until then the built-in questions are used.
+
+## Leaderboard & AI Question Generator (Hussain — 202408775)
+
+| Screen | What it does |
+|---|---|
+| Leaderboard (Ranks tab) | Ranks players by Global, Friends or Category, and by week, month or all time. Search, top-three podium, and tap a player to see their profile or add them as a friend. |
+| AI Generator (Home, Quiz Creators only) | Writes questions about a topic with Gemini (Firebase AI Logic). Each question can be generated again, then the quiz is saved to `quizzes` as Pending for an admin to approve. |
+
+- **Points:** 100 for each correct answer in any saved game. The week starts on Monday, Bahrain time.
+- **Refresh:** when the tab opens, on pull to refresh, and every day at 12 AM Bahrain time.
+- **Data:** each player's app saves its own totals in `users/{uid}.leaderboard`, because other players can't read
+  someone's games. Friends are the ids in `users/{uid}.friendIDs`.
+- **Privacy:** players who turn off "Show my stats to other players" are not listed.
+- **AI on a simulator:** App Check needs the simulator's debug token, registered in the Firebase console.
+
+### Known limits
+
+- A player's weekly, monthly and category points appear after they open this version of the app once.
+- Adding a friend is one-sided: the other player isn't asked to accept.
 
 ## Practice, Daily Challenge, Badges and Level & XP (Hasan — 202400787)
 

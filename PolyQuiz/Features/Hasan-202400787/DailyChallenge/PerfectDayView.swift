@@ -50,8 +50,8 @@ struct PerfectDayView: View {
 
     private var burst: some View {
         ZStack {
-            StarburstShape(points: 10, innerRatio: 0.62).fill(Theme.cyan)
-            StarburstShape(points: 10, innerRatio: 0.62)
+            BadgeStarburstShape(points: 10, innerRatio: 0.62).fill(Theme.cyan)
+            BadgeStarburstShape(points: 10, innerRatio: 0.62)
                 .stroke(Theme.ink, style: StrokeStyle(lineWidth: 3, lineJoin: .round))
 
             VStack(spacing: Theme.Spacing.xs) {
