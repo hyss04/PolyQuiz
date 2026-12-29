@@ -136,7 +136,9 @@ enum PublicStatsSync {
 
     private static func save(_ results: [GameResult], for uid: String) async throws {
         let full = PublicStats(results: results)
-        let stats = await isHidden(uid) ? full.privateVersion() : full
+        let hidden = await isHidden(uid)
+        try? await FirestoreLeaderboardService.publish(results, hidden: hidden, for: uid)
+        let stats = hidden ? full.privateVersion() : full
         guard lastSaved[uid] != stats else { return }
         try await ProfileService().savePublicStats(stats, for: uid)
         lastSaved[uid] = stats

@@ -7,67 +7,79 @@ final class PolyLeaderboardViewModel: ObservableObject {
     @Published var period: LeaderboardPeriod = .weekly
     @Published var selectedCategory: QuizCategoryOption = .reasoning
     @Published var searchText: String = ""
-    @Published var entries: [PolyRankEntry] = []
-    @Published var state: LeaderboardLoadState = .loading
-    @Published var showWeeklyChampionModal: Bool = false
+    @Published var showChampion: Bool = false
     @Published var selectedPlayer: PolyRankEntry?
-    @Published var sentRequestNames: Set<String> = []
-    @Published var simulateNetworkError: Bool = false
+    @Published var errorMessage: String?
+    @Published private var data: LeaderboardData?
+    @Published private var loadError: String?
 
+    private(set) var userID = ""
     private let service: PolyLeaderboardServicing
-    private var loadTask: Task<Void, Never>?
 
     init(service: PolyLeaderboardServicing? = nil) {
-        self.service = service ?? MockPolyLeaderboardService()
+        self.service = service ?? FirestoreLeaderboardService()
+    }
+
+    /// The ranking for the chosen filters.
+    var entries: [PolyRankEntry] {
+        guard let data else { return [] }
+        var players = data.players
+        if scope == .friends {
+            players = players.filter { data.friendIDs.contains($0.id) || $0.id == userID }
+        }
+        return LeaderboardPlayer.ranked(players, period: period,
+                                        category: scope == .category ? selectedCategory.rawValue : nil,
+                                        currentUserID: userID, friendIDs: data.friendIDs)
+    }
+
+    var state: LeaderboardLoadState {
+        guard let data else { return loadError.map { .error($0) } ?? .loading }
+        if scope == .friends, data.friendIDs.isEmpty {
+            return .empty("Tap a player in Global and add them as a friend to see how you rank.")
+        }
+        return entries.isEmpty ? .empty("Play a game to be the first on this board.") : .loaded
     }
 
     var filteredEntries: [PolyRankEntry] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return entries }
-        return entries.filter { $0.name.lowercased().contains(q) }
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return entries }
+        return entries.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
 
+    /// The top three, hidden while searching.
     var podiumEntries: [PolyRankEntry] {
-        Array(filteredEntries.filter { !$0.isCurrentUser }.prefix(3))
+        searchText.isEmpty ? Array(entries.prefix(3)) : []
     }
 
     var currentUserEntry: PolyRankEntry? {
-        entries.first(where: { $0.isCurrentUser })
+        entries.first(where: \.isCurrentUser)
     }
 
-    func load() {
-        loadTask?.cancel()
-        state = .loading
-        let currentScope = scope
-        let currentPeriod = period
-        let currentCategory = selectedCategory
-        let shouldFail = simulateNetworkError
+    func isFriend(_ playerID: String) -> Bool {
+        data?.friendIDs.contains(playerID) ?? false
+    }
 
-        loadTask = Task {
-            do {
-                let result = try await service.fetchEntries(
-                    scope: currentScope,
-                    period: currentPeriod,
-                    category: currentCategory,
-                    simulateError: shouldFail
-                )
-                guard !Task.isCancelled else { return }
-                entries = result
-                if result.isEmpty {
-                    state = currentScope == .friends
-                        ? .empty("Add friends to see how you rank")
-                        : .empty("No rankings available yet")
-                } else {
-                    state = .loaded
-                }
-            } catch {
-                guard !Task.isCancelled else { return }
-                state = .error(error.localizedDescription)
-            }
+    func load(userID: String) async {
+        self.userID = userID
+        loadError = nil
+        do {
+            data = try await service.load(for: userID)
+        } catch is CancellationError {
+            return
+        } catch {
+            print("Leaderboard load failed: \(error)")
+            // A ranking that is already on screen stays there.
+            loadError = "Check your connection and try again."
         }
     }
 
-    func sendFriendRequest(to playerName: String) {
-        sentRequestNames.insert(playerName)
+    func toggleFriend(_ playerID: String) async {
+        let adding = !isFriend(playerID)
+        do {
+            try await service.setFriend(playerID, isFriend: adding, for: userID)
+            if adding { data?.friendIDs.insert(playerID) } else { data?.friendIDs.remove(playerID) }
+        } catch {
+            errorMessage = "Your friends list wasn't changed. Check your connection and try again."
+        }
     }
 }

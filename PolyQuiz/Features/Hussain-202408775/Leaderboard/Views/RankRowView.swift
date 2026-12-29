@@ -14,7 +14,7 @@ struct PolyRankRowView: View {
                 .frame(width: 38, height: 38)
                 .background(entry.isCurrentUser ? Color.cyan.opacity(0.35) : Color(.secondarySystemBackground))
                 .clipShape(Circle())
-                .overlay(Circle().stroke(Color.black, lineWidth: 1.5))
+                .overlay(Circle().stroke(Theme.ink, lineWidth: 1.5))
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -24,12 +24,12 @@ struct PolyRankRowView: View {
                             .font(.caption2.bold())
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.black)
-                            .foregroundStyle(.white)
+                            .background(Theme.ink)
+                            .foregroundStyle(Theme.background)
                             .clipShape(Capsule())
                     }
                 }
-                Text(entry.isOnline ? "Online" : "\(entry.gamesPlayed) games")
+                Text(entry.gamesPlayed == 1 ? "1 game" : "\(entry.gamesPlayed) games")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -40,36 +40,46 @@ struct PolyRankRowView: View {
                 .font(.subheadline.bold())
         }
         .padding(12)
-        .background(entry.isCurrentUser ? Color.cyan.opacity(0.14) : Color.white)
+        .background(entry.isCurrentUser ? Color.cyan.opacity(0.14) : Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.black, lineWidth: 1.6))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.ink, lineWidth: 1.6))
     }
 }
 
 struct PlayerQuickSheet: View {
     let player: PolyRankEntry
-    let requestSent: Bool
-    let onAddFriend: () -> Void
+    let isFriend: Bool
+    let onToggleFriend: () async -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var isSaving = false
 
     var body: some View {
-        VStack(spacing: 16) {
-            Text(player.name).font(.title2.bold())
-            Text("Rank #\(player.rank) • \(player.points) pts")
-                .foregroundStyle(.secondary)
-            HStack(spacing: 24) {
-                VStack { Text("\(player.gamesPlayed)").bold(); Text("Games").font(.caption) }
-                VStack { Text("\(player.winRate)%").bold(); Text("Win rate").font(.caption) }
-            }
-            if !player.isCurrentUser {
-                Button(requestSent ? "Request sent" : "Add Friend") {
-                    onAddFriend()
+        NavigationStack {
+            VStack(spacing: 16) {
+                Text(player.name).font(.title2.bold())
+                Text("Rank #\(player.rank) • \(player.points) pts")
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 24) {
+                    VStack { Text("\(player.gamesPlayed)").bold(); Text("Games").font(.caption) }
+                    VStack { Text(player.winRateText).bold(); Text("Win rate").font(.caption) }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(requestSent)
+                NavigationLink("View Profile") { PublicProfileView(userID: player.id) }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.navy)
+                if !player.isCurrentUser {
+                    Button(isFriend ? "Remove Friend" : "Add Friend") {
+                        Task {
+                            isSaving = true
+                            await onToggleFriend()
+                            isSaving = false
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isSaving)
+                }
+                Button("Close") { dismiss() }
             }
-            Button("Close") { dismiss() }
+            .padding()
         }
-        .padding()
     }
 }
