@@ -121,8 +121,9 @@ private struct MainTabView: View {
         .fullScreenCover(isPresented: $showsAIGenerator) { PolyAIGeneratorView() }
     }
 
+    /// Only Quiz Creators can save quizzes; admins review them.
     private var canCreateQuizzes: Bool {
-        [.QuizCreator, .Admin].contains(session.user?.userRole)
+        session.user?.userRole == .QuizCreator
     }
 
     private func openPractice(_ request: PracticeRequest?) {
