@@ -4,6 +4,7 @@ import Combine
 struct PolyLeaderboardView: View {
     @StateObject private var viewModel = PolyLeaderboardViewModel()
     @Environment(SessionStore.self) private var session
+    @State private var showInfo = false
 
     private let cyan = Theme.cyan
     private let navy = Theme.navy
@@ -21,12 +22,10 @@ struct PolyLeaderboardView: View {
                         categoryStrip
                     }
 
-                    if let reset = viewModel.period.resetText() {
-                        Text(reset)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    Text(refreshText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
                     searchBar
 
@@ -41,6 +40,12 @@ struct PolyLeaderboardView: View {
             }
             .navigationTitle("Leaderboard")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showInfo = true } label: {
+                        Image(systemName: "info.circle")
+                    }
+                    .accessibilityLabel("How the leaderboard works")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         viewModel.showChampion = true
@@ -69,12 +74,28 @@ struct PolyLeaderboardView: View {
             } message: {
                 Text(viewModel.errorMessage ?? "")
             }
-            .task(id: session.user?.id) { await reload() }
+            .sheet(isPresented: $showInfo) { LeaderboardInfoView() }
+            .task(id: session.user?.id) {
+                await reload()
+                await refreshEveryMidnight()
+            }
         }
     }
 
     private func reload() async {
         if let uid = session.user?.id { await viewModel.load(userID: uid) }
+    }
+
+    private func refreshEveryMidnight() async {
+        while !Task.isCancelled {
+            let wait = LeaderboardPeriod.nextMidnight().timeIntervalSinceNow + 1
+            guard (try? await Task.sleep(for: .seconds(wait))) != nil else { return }
+            await reload()
+        }
+    }
+
+    private var refreshText: String {
+        ["Refreshes daily at 12 AM", viewModel.period.resetText()].compactMap(\.self).joined(separator: " · ")
     }
 
     private var scopePicker: some View {
@@ -187,10 +208,10 @@ struct PolyLeaderboardView: View {
         case .loaded:
             ScrollView {
                 VStack(spacing: 12) {
-                    if viewModel.podiumEntries.count == 3 {
+                    if !viewModel.podiumEntries.isEmpty {
                         podiumSection(viewModel.podiumEntries)
                     }
-                    ForEach(viewModel.filteredEntries) { entry in
+                    ForEach(viewModel.listEntries) { entry in
                         Button { viewModel.selectedPlayer = entry } label: { PolyRankRowView(entry: entry) }
                             .buttonStyle(.plain)
                     }
@@ -205,11 +226,23 @@ struct PolyLeaderboardView: View {
 
     private func podiumSection(_ topThree: [PolyRankEntry]) -> some View {
         HStack(alignment: .bottom, spacing: 10) {
-            podiumColumn(entry: topThree[1], height: 78, fill: Theme.surface)
-            podiumColumn(entry: topThree[0], height: 104, fill: cyan)
-            podiumColumn(entry: topThree[2], height: 64, fill: Theme.surface)
+            podiumPlace(1, in: topThree, height: 78, fill: Theme.surface)
+            podiumPlace(0, in: topThree, height: 104, fill: cyan)
+            podiumPlace(2, in: topThree, height: 64, fill: Theme.surface)
         }
         .padding(.vertical, 6)
+    }
+
+    @ViewBuilder
+    private func podiumPlace(_ index: Int, in topThree: [PolyRankEntry], height: CGFloat, fill: Color) -> some View {
+        if topThree.indices.contains(index) {
+            Button { viewModel.selectedPlayer = topThree[index] } label: {
+                podiumColumn(entry: topThree[index], height: height, fill: fill)
+            }
+            .buttonStyle(.plain)
+        } else {
+            Color.clear.frame(maxWidth: .infinity).frame(height: height)
+        }
     }
 
     private func podiumColumn(entry: PolyRankEntry, height: CGFloat, fill: Color) -> some View {
@@ -221,7 +254,7 @@ struct PolyLeaderboardView: View {
                 .clipShape(Circle())
                 .overlay(Circle().stroke(Theme.ink, lineWidth: 1.8))
 
-            Text(entry.name)
+            Text(entry.isCurrentUser ? "\(entry.name) (You)" : entry.name)
                 .font(.caption.bold())
                 .lineLimit(1)
 

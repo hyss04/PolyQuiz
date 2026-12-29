@@ -55,6 +55,11 @@ extension LeaderboardPeriod {
         return "\(parts.year ?? 0)-\(parts.month ?? 0)"
     }
 
+    /// The next 12 AM in Bahrain, when the leaderboard refreshes.
+    static func nextMidnight(after now: Date = .now) -> Date {
+        calendar.dateInterval(of: .day, for: now)?.end ?? now.addingTimeInterval(86_400)
+    }
+
     /// "Resets in 2d 4h", or nil for All-time.
     func resetText(now: Date = .now) -> String? {
         let unit: Calendar.Component
