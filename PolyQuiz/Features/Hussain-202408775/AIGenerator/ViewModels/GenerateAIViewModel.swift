@@ -4,11 +4,10 @@ import Combine
 @MainActor
 final class PolyAIGeneratorViewModel: ObservableObject {
     @Published var topic: String = ""
+    @Published var category: String = QuizCategory.all.first ?? ""
     @Published var questionCount: Int = 10
     @Published var difficulty: AIDifficultyOption = .medium
     @Published var includeExplanations: Bool = true
-    @Published var simulatePartialResult: Bool = true
-    @Published var simulateError: Bool = false
 
     @Published var phase: AIGeneratorPhase = .setup
     @Published var validationMessage: String?
@@ -16,30 +15,31 @@ final class PolyAIGeneratorViewModel: ObservableObject {
     @Published var editingQuestion: PolyGeneratedQuestion?
     @Published var pendingDeleteQuestion: PolyGeneratedQuestion?
     @Published var regeneratingQuestionID: UUID?
-    @Published var savedToastMessage: String?
+    @Published var savedMessage: String?
+    @Published var errorMessage: String?
+    @Published private(set) var isSaving = false
+    /// How many of the requested questions came back unusable.
+    @Published private(set) var missingCount = 0
 
     private let service: PolyQuizGenerating
+    private let submission: PolyQuizSubmitting
     private var generationTask: Task<Void, Never>?
 
-    init(service: PolyQuizGenerating? = nil) {
-        self.service = service ?? MockPolyQuizGeneratorService()
+    init(service: PolyQuizGenerating? = nil, submission: PolyQuizSubmitting? = nil) {
+        self.service = service ?? GeminiQuizGeneratorService()
+        self.submission = submission ?? FirestoreQuizSubmissionService()
     }
 
-    var usableCount: Int {
-        questions.filter(\.isUsable).count
+    private var trimmedTopic: String {
+        topic.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var selectedCount: Int {
         questions.filter(\.isSelected).count
     }
 
-    var hasPartialResult: Bool {
-        !questions.isEmpty && usableCount < questionCount
-    }
-
     func generate() {
-        let trimmed = topic.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        guard !trimmedTopic.isEmpty else {
             validationMessage = "Enter a topic to continue"
             return
         }
@@ -47,27 +47,15 @@ final class PolyAIGeneratorViewModel: ObservableObject {
         phase = .generating
 
         let count = questionCount
-        let diff = difficulty
-        let exp = includeExplanations
-        let partial = simulatePartialResult
-        let fail = simulateError
-
         generationTask = Task {
             do {
                 let generated = try await service.generateQuestions(
-                    topic: trimmed,
-                    count: count,
-                    difficulty: diff,
-                    includeExplanations: exp,
-                    simulatePartial: partial,
-                    simulateFailure: fail
-                )
+                    topic: trimmedTopic, count: count, difficulty: difficulty,
+                    includeExplanations: includeExplanations, avoiding: [])
                 guard !Task.isCancelled else { return }
                 questions = generated
+                missingCount = count - generated.count
                 phase = .review
-            } catch is CancellationError {
-                guard !Task.isCancelled else { return }
-                phase = .setup
             } catch {
                 guard !Task.isCancelled else { return }
                 phase = .error(error.localizedDescription)
@@ -103,32 +91,50 @@ final class PolyAIGeneratorViewModel: ObservableObject {
         pendingDeleteQuestion = nil
     }
 
-    func regenerateSingleQuestion(id: UUID) {
-        guard let idx = questions.firstIndex(where: { $0.id == id }) else { return }
+    func regenerateSingleQuestion(id: UUID) async {
+        guard regeneratingQuestionID == nil else { return }
         regeneratingQuestionID = id
-        let currentTopic = topic.isEmpty ? "General" : topic
-
-        Task {
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            guard !Task.isCancelled else { return }
-            questions[idx].prompt = "Regenerated: \(currentTopic) question?"
-            questions[idx].explanation = includeExplanations ? "Updated AI explanation." : ""
-            questions[idx].isUsable = true
-            questions[idx].isSelected = true
-            questions[idx].isAIGenerated = true
-            regeneratingQuestionID = nil
+        defer { regeneratingQuestionID = nil }
+        do {
+            let new = try await service.generateQuestions(
+                topic: trimmedTopic, count: 1, difficulty: difficulty,
+                includeExplanations: includeExplanations, avoiding: questions.map(\.prompt))
+            // The list can change while waiting, so the position is looked up again.
+            guard let replacement = new.first,
+                  let idx = questions.firstIndex(where: { $0.id == id }) else { return }
+            questions[idx] = replacement
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
     func saveEditedQuestion(_ updated: PolyGeneratedQuestion) {
         guard let idx = questions.firstIndex(where: { $0.id == updated.id }) else { return }
         questions[idx] = updated
-        questions[idx].isUsable = true
     }
 
-    func addSelectedQuestions(onCommit: ([PolyGeneratedQuestion]) -> Void = { _ in }) {
-        let chosen = questions.filter(\.isSelected)
-        onCommit(chosen)
-        savedToastMessage = "\(chosen.count) questions added to quiz."
+    /// Sends the selected questions to the admin as one quiz.
+    func submitSelected(creatorId: String, creatorName: String) async {
+        guard !isSaving, selectedCount > 0 else { return }
+        isSaving = true
+        defer { isSaving = false }
+
+        let level = QuestionDifficulty(rawValue: difficulty.rawValue) ?? .medium
+        let quiz = Quiz(
+            title: trimmedTopic, category: category, difficulty: level,
+            creatorId: creatorId, creatorName: creatorName, status: .pending,
+            questions: questions.filter(\.isSelected).map {
+                QuizQuestion(id: $0.id.uuidString, prompt: $0.prompt, options: $0.options,
+                             correctIndex: $0.correctIndex, difficulty: level,
+                             explanation: $0.explanation.isEmpty ? nil : $0.explanation,
+                             isAIGenerated: $0.isAIGenerated)
+            })
+        do {
+            try await submission.submit(quiz)
+            savedMessage = "\(quiz.questions.count) questions were sent to the admin for review."
+        } catch {
+            print("Quiz submission failed: \(error)")
+            errorMessage = "The quiz wasn't saved. Check your connection and that your account can create quizzes."
+        }
     }
 }

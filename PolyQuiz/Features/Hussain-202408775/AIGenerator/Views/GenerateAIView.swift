@@ -3,12 +3,15 @@ import Combine
 
 struct PolyAIGeneratorView: View {
     @StateObject private var viewModel = PolyAIGeneratorViewModel()
-    var onAddQuestions: ([PolyGeneratedQuestion]) -> Void = { _ in }
+    @Environment(SessionStore.self) private var session
+    @Environment(\.dismiss) private var dismiss
+    /// Set when another screen wants the questions (e.g. Create Quiz). Without it, they are sent to the admin.
+    var onAddQuestions: (([PolyGeneratedQuestion]) -> Void)?
 
     var body: some View {
         NavigationStack {
             ZStack {
-                Color(.systemGroupedBackground).ignoresSafeArea()
+                Theme.background.ignoresSafeArea()
 
                 switch viewModel.phase {
                 case .setup, .generating:
@@ -24,6 +27,15 @@ struct PolyAIGeneratorView: View {
                 }
             }
             .navigationTitle("Generate with AI")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") {
+                        viewModel.cancelGeneration()
+                        dismiss()
+                    }
+                }
+            }
             .sheet(item: $viewModel.editingQuestion) { question in
                 EditGeneratedQuestionSheet(question: question) { updated in
                     viewModel.saveEditedQuestion(updated)
@@ -49,13 +61,24 @@ struct PolyAIGeneratorView: View {
             .alert(
                 "Saved",
                 isPresented: Binding(
-                    get: { viewModel.savedToastMessage != nil },
-                    set: { if !$0 { viewModel.savedToastMessage = nil } }
+                    get: { viewModel.savedMessage != nil },
+                    set: { if !$0 { viewModel.savedMessage = nil } }
                 )
             ) {
-                Button("OK") { viewModel.savedToastMessage = nil }
+                Button("OK") { dismiss() }
             } message: {
-                Text(viewModel.savedToastMessage ?? "")
+                Text(viewModel.savedMessage ?? "")
+            }
+            .alert(
+                "Something went wrong",
+                isPresented: Binding(
+                    get: { viewModel.errorMessage != nil },
+                    set: { if !$0 { viewModel.errorMessage = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(viewModel.errorMessage ?? "")
             }
         }
     }
@@ -67,12 +90,21 @@ struct PolyAIGeneratorView: View {
                     Text("Topic").font(.subheadline.bold())
                     TextField("e.g. History of Bahrain", text: $viewModel.topic)
                         .padding(12)
-                        .background(Color.white)
+                        .background(Theme.surface)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.black, lineWidth: 1.5))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.ink, lineWidth: 1.5))
                     if let msg = viewModel.validationMessage {
                         Text("! \(msg)").font(.caption.bold()).foregroundStyle(.red)
                     }
+                }
+
+                HStack {
+                    Text("Category").font(.subheadline.bold())
+                    Spacer()
+                    Picker("Category", selection: $viewModel.category) {
+                        ForEach(QuizCategory.all, id: \.self) { Text($0).tag($0) }
+                    }
+                    .tint(Theme.ink)
                 }
 
                 HStack {
@@ -82,9 +114,9 @@ struct PolyAIGeneratorView: View {
                 }
                 Stepper("\(viewModel.questionCount) questions", value: $viewModel.questionCount, in: 1...20)
                     .padding(12)
-                    .background(Color.white)
+                    .background(Theme.surface)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.black, lineWidth: 1.5))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.ink, lineWidth: 1.5))
 
                 Text("Difficulty").font(.subheadline.bold())
                 Picker("Difficulty", selection: $viewModel.difficulty) {
@@ -96,12 +128,9 @@ struct PolyAIGeneratorView: View {
 
                 Toggle("Include answer explanations", isOn: $viewModel.includeExplanations)
                     .padding(12)
-                    .background(Color.white)
+                    .background(Theme.surface)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.black, lineWidth: 1.5))
-
-                Toggle("Simulate partial AI response (demo)", isOn: $viewModel.simulatePartialResult)
-                    .font(.caption)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.ink, lineWidth: 1.5))
 
                 Button {
                     viewModel.generate()
@@ -110,10 +139,10 @@ struct PolyAIGeneratorView: View {
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        .background(Color(red: 0.11, green: 0.17, blue: 0.36))
+                        .background(Theme.navy)
                         .foregroundStyle(.white)
                         .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.black, lineWidth: 1.8))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.ink, lineWidth: 1.8))
                 }
                 .padding(.top, 6)
             }
@@ -137,9 +166,9 @@ struct PolyAIGeneratorView: View {
                 .buttonStyle(.bordered)
             }
             .padding(24)
-            .background(Color.white)
+            .background(Theme.surface)
             .clipShape(RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.black, lineWidth: 2))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.ink, lineWidth: 2))
             .padding(32)
         }
     }
@@ -152,7 +181,6 @@ struct PolyAIGeneratorView: View {
             Text("Couldn't generate questions").font(.headline)
             Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Button("Try again") {
-                viewModel.simulateError = false
                 viewModel.generate()
             }
             .buttonStyle(.borderedProminent)
@@ -165,17 +193,17 @@ struct PolyAIGeneratorView: View {
 
     private var reviewView: some View {
         VStack(spacing: 10) {
-            if viewModel.hasPartialResult {
+            if viewModel.missingCount > 0 {
                 HStack(spacing: 8) {
                     Image(systemName: "info.circle.fill")
-                    Text("Only \(viewModel.usableCount) of \(viewModel.questionCount) questions were usable. Regenerate or remove extras.")
+                    Text("\(viewModel.missingCount) of the questions you asked for weren't usable, so they were left out.")
                         .font(.caption.weight(.semibold))
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.yellow.opacity(0.35))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.black, lineWidth: 1.5))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.ink, lineWidth: 1.5))
                 .padding(.horizontal, 16)
             }
 
@@ -197,7 +225,7 @@ struct PolyAIGeneratorView: View {
                                     viewModel.toggleSelection(for: q.id)
                                 } label: {
                                     Image(systemName: q.isSelected ? "checkmark.square.fill" : "square")
-                                        .foregroundStyle(.black)
+                                        .foregroundStyle(Theme.ink)
                                 }
                                 Text(q.prompt).font(.subheadline.bold())
                                 Spacer()
@@ -211,6 +239,13 @@ struct PolyAIGeneratorView: View {
                                 }
                             }
 
+                            ForEach(q.options.indices, id: \.self) { idx in
+                                Label(q.options[idx],
+                                      systemImage: idx == q.correctIndex ? "checkmark.circle.fill" : "circle")
+                                    .font(.caption)
+                                    .foregroundStyle(idx == q.correctIndex ? Color.green : Theme.ink)
+                            }
+
                             if !q.explanation.isEmpty {
                                 Text("Explanation: \(q.explanation)")
                                     .font(.caption)
@@ -219,17 +254,19 @@ struct PolyAIGeneratorView: View {
 
                             HStack(spacing: 12) {
                                 Button("Edit") { viewModel.editingQuestion = q }
-                                Button("Regenerate") { viewModel.regenerateSingleQuestion(id: q.id) }
+                                Button(viewModel.regeneratingQuestionID == q.id ? "Regenerating..." : "Regenerate") {
+                                    Task { await viewModel.regenerateSingleQuestion(id: q.id) }
+                                }
                                 Spacer()
                                 Button("Remove", role: .destructive) { viewModel.confirmDelete(q) }
                             }
                             .font(.caption.bold())
-                            .disabled(viewModel.regeneratingQuestionID == q.id)
+                            .disabled(viewModel.regeneratingQuestionID != nil)
                         }
                         .padding(12)
-                        .background(Color.white)
+                        .background(Theme.surface)
                         .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.black, lineWidth: 1.5))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.ink, lineWidth: 1.5))
                     }
                 }
                 .padding(.horizontal, 16)
@@ -238,18 +275,33 @@ struct PolyAIGeneratorView: View {
             HStack(spacing: 10) {
                 Button("Back") { viewModel.phase = .setup }
                     .buttonStyle(.bordered)
-                Button("Add Selected (\(viewModel.selectedCount))") {
-                    viewModel.addSelectedQuestions(onCommit: onAddQuestions)
-                }
+                Button(submitTitle) { submit() }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
-                .background(Color(red: 0.11, green: 0.17, blue: 0.36))
+                .background(Theme.navy)
                 .foregroundStyle(.white)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
-                .disabled(viewModel.selectedCount == 0)
+                .disabled(viewModel.selectedCount == 0 || viewModel.isSaving || viewModel.regeneratingQuestionID != nil)
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 12)
+        }
+    }
+}
+
+private extension PolyAIGeneratorView {
+    var submitTitle: String {
+        if viewModel.isSaving { return "Saving..." }
+        return onAddQuestions == nil ? "Submit for Review (\(viewModel.selectedCount))"
+                                     : "Add Selected (\(viewModel.selectedCount))"
+    }
+
+    func submit() {
+        if let onAddQuestions {
+            onAddQuestions(viewModel.questions.filter(\.isSelected))
+            dismiss()
+        } else if let user = session.user {
+            Task { await viewModel.submitSelected(creatorId: user.id, creatorName: user.name) }
         }
     }
 }
@@ -288,12 +340,19 @@ struct EditGeneratedQuestionSheet: View {
                         onSave(question)
                         dismiss()
                     }
+                    .disabled(!isValid)
                 }
             }
         }
+    }
+
+    private var isValid: Bool {
+        !question.prompt.trimmingCharacters(in: .whitespaces).isEmpty
+            && question.options.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 }
 
 #Preview {
     PolyAIGeneratorView()
+        .environment(SessionStore.preview)
 }

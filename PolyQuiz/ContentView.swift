@@ -81,12 +81,21 @@ enum AppTab: Hashable {
 private struct MainTabView: View {
     @State private var selection: AppTab = .home
     @State private var practiceRequest: PracticeRequest?
+    @State private var showsAIGenerator = false
     @Environment(SessionStore.self) private var session
 
     var body: some View {
         TabView(selection: $selection) {
             Tab("Home", systemImage: "house", value: .home) {
                 HomeView(onOpen: { selection = $0 }, onPractice: openPractice)
+                    .safeAreaInset(edge: .bottom) {
+                        if canCreateQuizzes {
+                            Button("Generate Quiz with AI", systemImage: "sparkles") { showsAIGenerator = true }
+                                .buttonStyle(PrimaryButtonStyle())
+                                .padding(.horizontal, 20)
+                                .padding(.bottom, 8)
+                        }
+                    }
             }
             Tab("Practice", systemImage: "list.bullet.rectangle", value: .practice) {
                 ComingSoonView(title: "Practice", owner: "Hasan — Feature 4", detail: practiceRequest?.category)
@@ -109,6 +118,11 @@ private struct MainTabView: View {
             }
         }
         .tint(Color.navyLink)
+        .fullScreenCover(isPresented: $showsAIGenerator) { PolyAIGeneratorView() }
+    }
+
+    private var canCreateQuizzes: Bool {
+        [.QuizCreator, .Admin].contains(session.user?.userRole)
     }
 
     private func openPractice(_ request: PracticeRequest?) {

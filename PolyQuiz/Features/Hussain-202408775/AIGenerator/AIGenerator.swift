@@ -15,7 +15,6 @@ struct PolyGeneratedQuestion: Identifiable, Equatable {
     var explanation: String
     var isSelected: Bool
     var isAIGenerated: Bool
-    var isUsable: Bool
 
     init(
         id: UUID = UUID(),
@@ -24,8 +23,7 @@ struct PolyGeneratedQuestion: Identifiable, Equatable {
         correctIndex: Int = 0,
         explanation: String,
         isSelected: Bool = true,
-        isAIGenerated: Bool = true,
-        isUsable: Bool = true
+        isAIGenerated: Bool = true
     ) {
         self.id = id
         self.prompt = prompt
@@ -34,7 +32,6 @@ struct PolyGeneratedQuestion: Identifiable, Equatable {
         self.explanation = explanation
         self.isSelected = isSelected
         self.isAIGenerated = isAIGenerated
-        self.isUsable = isUsable
     }
 }
 
