@@ -96,7 +96,7 @@ Other screens read the logged-in user with `@Environment(SessionStore.self) var 
 
 ### Tests
 
-`PolyQuizTests/` uses Swift Testing (121 tests): email / password validation, Sign Up and Change Password rules,
+`PolyQuizTests/` uses Swift Testing (123 tests): email / password validation, Sign Up and Change Password rules,
 profile stats, streaks and badges, All Games filters and month groups, My Progress bars and categories, notification
 filter and read-all, daily streak and category, photo crop maths, Cloudinary image addresses, the share image, and
 Edit Profile (fake uploader, discard check), reminder planning, public profile stats and the widget's day rollover, mistakes (fixed / repeated), the activity
@@ -168,6 +168,7 @@ admin) and at least two players. `RoomTests` covers typed numbers, lost connecti
 | AI Generator (Home, Quiz Creators only) | Writes questions about a topic with Gemini (Firebase AI Logic). Each question can be generated again, then the quiz is saved to `quizzes` as Pending for an admin to approve. |
 
 - **Points:** 100 for each correct answer in any saved game. The week starts on Monday, Bahrain time.
+- **Refresh:** when the tab opens, on pull to refresh, and every day at 12 AM Bahrain time.
 - **Data:** each player's app saves its own totals in `users/{uid}.leaderboard`, because other players can't read
   someone's games. Friends are the ids in `users/{uid}.friendIDs`.
 - **Privacy:** players who turn off "Show my stats to other players" are not listed.

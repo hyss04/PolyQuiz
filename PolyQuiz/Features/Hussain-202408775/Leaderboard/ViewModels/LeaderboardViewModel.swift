@@ -40,15 +40,17 @@ final class PolyLeaderboardViewModel: ObservableObject {
         return entries.isEmpty ? .empty("Play a game to be the first on this board.") : .loaded
     }
 
-    var filteredEntries: [PolyRankEntry] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return entries }
+    private var query: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Everyone below the podium. A search looks through all players, the top three included.
+    var listEntries: [PolyRankEntry] {
+        guard !query.isEmpty else { return Array(entries.dropFirst(3)) }
         return entries.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
 
     /// The top three, hidden while searching.
     var podiumEntries: [PolyRankEntry] {
-        searchText.isEmpty ? Array(entries.prefix(3)) : []
+        query.isEmpty ? Array(entries.prefix(3)) : []
     }
 
     var currentUserEntry: PolyRankEntry? {

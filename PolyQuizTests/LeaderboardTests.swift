@@ -58,6 +58,22 @@ struct LeaderboardTests {
         #expect(ranked.filter(\.isFriend).map(\.id) == ["a"])
     }
 
+    @Test func topThreeAreOnlyOnThePodium() async {
+        let service = FakeService()
+        service.data.players = (1...5).map { player("p\($0)", [game("Bahrain", 10 - $0)]) }
+        let model = PolyLeaderboardViewModel(service: service)
+        await model.load(userID: "p5")
+        #expect(model.podiumEntries.map(\.id) == ["p1", "p2", "p3"])
+        #expect(model.listEntries.map(\.id) == ["p4", "p5"])
+        model.searchText = "p1"
+        #expect(model.podiumEntries.isEmpty)
+        #expect(model.listEntries.map(\.id) == ["p1"])
+    }
+
+    @Test func refreshesAtMidnightInBahrain() {
+        #expect(LeaderboardPeriod.nextMidnight(after: date(2026, 12, 30)) == date(2026, 12, 31).addingTimeInterval(-12 * 3600))
+    }
+
     @Test func filtersAndFriends() async {
         let service = FakeService()
         service.data.players = [player("me", [game("Bahrain", 2)]), player("noor", [game("Science", 6)]),
