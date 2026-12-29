@@ -21,6 +21,8 @@ struct Room: Identifiable, Codable, Hashable {
     var isPrivate: Bool
     var players: [RoomPlayer]
     var status: Status = .waiting
+    /// The question the host has opened. Equal to the number of questions = final results.
+    var currentQuestion = 0
 
     var isFull: Bool { players.count >= maxPlayers }
     var allReady: Bool { !players.isEmpty && players.allSatisfy { $0.isReady } }
@@ -51,6 +53,9 @@ struct RoomPlayer: Identifiable, Codable, Hashable {
     var isHost = false
     var isReady = false
     var score = 0
+    var answered = 0            // questions answered (or timed out) in this game
+    var finished = 0            // questions whose score is saved
+    var heartbeat = 0.0         // changes every few seconds while the phone is connected
 }
 
 // MARK: - Helpers & sample data
@@ -264,42 +269,88 @@ struct GameSegmented<Option: Hashable>: View {
     }
 }
 
+/// A number the user can change with − / + or by typing it.
 struct GameStepperRow: View {
     let label: String
     @Binding var value: Int
     let range: ClosedRange<Int>
 
+    @State private var text = ""
+    @FocusState private var isTyping: Bool
+
     var body: some View {
-        HStack {
-            Button { value -= 1 } label: {
-                Image(systemName: "minus").frame(width: 44, height: 44)
-            }
-            .disabled(value <= range.lowerBound)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Button { set(value - 1) } label: {
+                    Image(systemName: "minus").frame(width: 44, height: 44).contentShape(.rect)
+                }
+                .disabled(value <= range.lowerBound)
+                .accessibilityLabel("Decrease \(label)")
 
-            Spacer()
-            Text("\(value)").font(.headline.monospacedDigit())
-            Spacer()
+                TextField("\(value)", text: $text)
+                    .font(.headline.monospacedDigit())
+                    .multilineTextAlignment(.center)
+                    .keyboardType(.numberPad)
+                    .focused($isTyping)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .accessibilityLabel(label)
 
-            Button { value += 1 } label: {
-                Image(systemName: "plus").frame(width: 44, height: 44)
+                Button { set(value + 1) } label: {
+                    Image(systemName: "plus").frame(width: 44, height: 44).contentShape(.rect)
+                }
+                .disabled(value >= range.upperBound)
+                .accessibilityLabel("Increase \(label)")
             }
-            .disabled(value >= range.upperBound)
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 4)
+            .pqCard(shadow: false)
+
+            Text("Tap the number to type it (\(range.lowerBound) to \(range.upperBound))")
+                .font(.caption2)
+                .foregroundStyle(isOutOfRange ? Theme.danger : .secondary)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(Theme.ink)
-        .padding(.horizontal, 4)
-        .pqCard(shadow: false)
-        // VoiceOver: swipe up/down to change the value
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityValue("\(value)")
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: if value < range.upperBound { value += 1 }
-            case .decrement: if value > range.lowerBound { value -= 1 }
-            @unknown default: break
+        .onAppear { text = "\(value)" }
+        .onChange(of: text) { _, typed in
+            if let number = Self.number(from: typed) { value = Self.clamp(number, to: range) }
+        }
+        .onChange(of: value) { _, value in
+            if !isTyping { text = "\(value)" }
+        }
+        .onChange(of: isTyping) { _, isTyping in
+            // start with an empty box; when done, show the number that is really used
+            text = isTyping ? "" : "\(value)"
+        }
+        .toolbar {
+            // the number pad has no return key
+            if isTyping {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { isTyping = false }
+                }
             }
         }
+    }
+
+    private var isOutOfRange: Bool {
+        guard let number = Self.number(from: text) else { return !text.isEmpty }
+        return !range.contains(number)
+    }
+
+    private func set(_ number: Int) {
+        value = Self.clamp(number, to: range)
+        text = "\(value)"
+    }
+
+    static func clamp(_ number: Int, to range: ClosedRange<Int>) -> Int {
+        min(max(number, range.lowerBound), range.upperBound)
+    }
+
+    /// Reads the digits of any keyboard, so "12" and "١٢" both give 12. nil = nothing usable typed.
+    static func number(from text: String) -> Int? {
+        let digits = text.compactMap(\.wholeNumberValue).filter { (0...9).contains($0) }
+        guard !digits.isEmpty, digits.count == text.count, digits.count <= 4 else { return nil }
+        return digits.reduce(0) { $0 * 10 + $1 }
     }
 }
 
@@ -597,10 +648,14 @@ final class LobbyViewModel {
     let myID: String                 // Firebase user id ("" = sample data)
     var friends = ["Faisal", "Layla", "Ahmed"]     // sample friends
     var invited: Set<String> = []
-    var roomClosed = false           // the host left, so the room was deleted
+    var roomClosed = false           // the room was deleted, or I was removed from it
+    private(set) var wasRemoved = false
     var errorMessage: String?
 
     @ObservationIgnored private var listener: ListenerRegistration?
+    @ObservationIgnored private var heartbeat: Task<Void, Never>?
+    @ObservationIgnored private var connections = ConnectionTracker()
+    @ObservationIgnored private var wasInRoom = false
     @ObservationIgnored private let firebase = GameFirebase.shared
 
     init(room: Room, myName: String = "You", myID: String = "") {
@@ -626,17 +681,77 @@ final class LobbyViewModel {
         guard isOnline, listener == nil else { return }
         listener = firebase.listenToRoom(code: room.code) { [weak self] room in
             guard let self else { return }
-            if let room {
-                self.room = room
-            } else {
-                self.roomClosed = true
+            guard let room else {
+                self.closeRoom()
+                return
             }
+            if room.players.contains(where: self.isMe) {
+                self.wasInRoom = true
+            } else if self.wasInRoom {
+                self.wasRemoved = true
+                self.closeRoom()
+                return
+            }
+            self.room = room
+            self.connections.update(room.players)
         }
+        startHeartbeat()
     }
 
     func stopListening() {
         listener?.remove()
         listener = nil
+        heartbeat?.cancel()
+        heartbeat = nil
+    }
+
+    private func closeRoom() {
+        stopListening()
+        roomClosed = true
+    }
+
+    var closedTitle: String { wasRemoved ? "Disconnected" : "Room closed" }
+    var closedMessage: String {
+        wasRemoved ? "You lost connection for too long, so you were removed from the room."
+                   : "The host left or lost connection, so this room was closed."
+    }
+
+    // MARK: Lost connections
+
+    /// Tells the room every few seconds that this phone is still here,
+    /// and removes players whose phones have stopped doing that.
+    private func startHeartbeat() {
+        heartbeat = Task { [weak self, code = room.code, myID] in
+            var lastBeat = Date.now
+            while !Task.isCancelled {
+                // waits here while this phone is offline, so an offline phone never removes anyone
+                try? await GameFirebase.shared.sendHeartbeat(code: code, uid: myID)
+                guard !Task.isCancelled, let self else { return }
+                if Date.now.timeIntervalSince(lastBeat) > ConnectionTracker.beatEvery * 2 {
+                    self.connections.restart()      // I was away: give everyone a fresh start
+                } else {
+                    self.removeLostPlayers()
+                }
+                lastBeat = .now
+                try? await Task.sleep(for: .seconds(ConnectionTracker.beatEvery))
+            }
+        }
+    }
+
+    private func removeLostPlayers() {
+        let lost = connections.lostPlayers(in: room.players.filter { !isMe($0) })
+        guard !lost.isEmpty else { return }
+        let hostIsLost = lost.contains { $0.isHost }
+        guard isHost || hostIsLost else { return }      // the host removes players, anyone closes a room without a host
+        save { [room] in
+            if hostIsLost {
+                try await GameFirebase.shared.leaveRoom(code: room.code, uid: "", isHost: true)
+            } else {
+                for player in lost {
+                    try await GameFirebase.shared.leaveRoom(code: room.code, uid: player.id, isHost: false)
+                }
+            }
+        }
     }
 
     // MARK: Actions (change the screen straight away, then save to Firestore)
@@ -658,24 +773,50 @@ final class LobbyViewModel {
         save { [room] in try await GameFirebase.shared.setStatus(code: room.code, .playing) }
     }
 
+    /// I answered (or ran out of time), so the others see it in "2/4 answered".
+    func updateMyAnswered(_ count: Int) {
+        guard let index = room.players.firstIndex(where: isMe), room.players[index].answered < count else { return }
+        room.players[index].answered = count
+        save { [room, myID] in try await GameFirebase.shared.setAnswered(code: room.code, uid: myID, count: count) }
+    }
+
     /// My score after each question, so the other players see it in Live Scores.
-    func updateMyScore(_ score: Int) {
+    func updateMyScore(_ score: Int, finished: Int) {
         guard let index = room.players.firstIndex(where: isMe) else { return }
         room.players[index].score = score
-        save { [room, myID] in try await GameFirebase.shared.setScore(code: room.code, uid: myID, score: score) }
+        room.players[index].finished = finished
+        save { [room, myID] in
+            try await GameFirebase.shared.setScore(code: room.code, uid: myID, score: score, finished: finished)
+        }
     }
+
+    /// Host: moves every phone to this question (or to the final results after the last one).
+    func openQuestion(_ index: Int) {
+        guard isHost else { return }
+        room.currentQuestion = index
+        save { [room] in try await GameFirebase.shared.setCurrentQuestion(code: room.code, index) }
+    }
+
+    func finishedCount(question index: Int) -> Int { room.players.count { $0.finished > index } }
+    func answeredCount(question index: Int) -> Int { room.players.count { $0.answered > index } }
 
     /// "Play Again": same room, scores back to 0, players must be ready again.
     func resetForNewGame() {
-        if isHost { room.status = .waiting }
-        for index in room.players.indices where isMe(room.players[index]) {
-            room.players[index].score = 0
-            if !room.players[index].isHost {
-                room.players[index].isReady = false
-            }
+        let isHost = isHost
+        if isHost {
+            room.status = .waiting
+            room.currentQuestion = 0
         }
-        save { [room, myID, isHost] in
-            try await GameFirebase.shared.resetRoom(code: room.code, uid: myID, isHost: isHost)
+        // the host resets everybody, so nobody is "ready" while still looking at the results
+        for index in room.players.indices where isHost || isMe(room.players[index]) {
+            room.players[index].score = 0
+            room.players[index].answered = 0
+            room.players[index].finished = 0
+            room.players[index].isReady = room.players[index].isHost
+        }
+        save { [room, myID] in
+            let players = room.players.filter { isHost || $0.id == myID }
+            try await GameFirebase.shared.resetRoom(code: room.code, players: players, isHost: isHost)
         }
     }
 
@@ -695,6 +836,32 @@ final class LobbyViewModel {
             } catch {
                 errorMessage = error.localizedDescription
             }
+        }
+    }
+}
+
+/// Remembers when each phone last sent a heartbeat. It uses this phone's own clock,
+/// so it doesn't matter if two phones show a different time.
+struct ConnectionTracker {
+    static let beatEvery: TimeInterval = 8
+    static let lostAfter: TimeInterval = 25
+
+    private var seen: [String: (heartbeat: Double, date: Date)] = [:]
+
+    mutating func update(_ players: [RoomPlayer], now: Date = .now) {
+        for player in players where seen[player.id]?.heartbeat != player.heartbeat {
+            seen[player.id] = (player.heartbeat, now)
+        }
+    }
+
+    mutating func restart(now: Date = .now) {
+        for id in Array(seen.keys) { seen[id]?.date = now }
+    }
+
+    func lostPlayers(in players: [RoomPlayer], now: Date = .now) -> [RoomPlayer] {
+        players.filter { player in
+            guard let last = seen[player.id] else { return false }
+            return now.timeIntervalSince(last.date) > Self.lostAfter
         }
     }
 }
@@ -758,10 +925,10 @@ struct LobbyView: View {
                 viewModel.errorMessage = nil
             }
         }
-        .alert("Room closed", isPresented: $viewModel.roomClosed) {
+        .alert(viewModel.closedTitle, isPresented: $viewModel.roomClosed) {
             Button("OK") { dismiss() }
         } message: {
-            Text("The host left, so this room was closed.")
+            Text(viewModel.closedMessage)
         }
         .task(id: viewModel.room.allReady) {
             // sample data only (previews): the host "starts" 2 seconds after everyone is ready
@@ -1095,7 +1262,10 @@ final class GameViewModel {
 
 struct QuestionView: View {
     @State var viewModel: GameViewModel
-    var onQuestionDone: (() -> Void)? = nil     // later: go to Live Scores
+    var liveAnswered: Int? = nil                // real counts in an online room
+    var livePlayerCount: Int? = nil
+    var onAnswered: () -> Void = {}
+    var onQuestionDone: (() -> Void)? = nil
     var onQuit: () -> Void = {}
 
     private let letters = ["A", "B", "C", "D"]
@@ -1122,7 +1292,7 @@ struct QuestionView: View {
             }
 
             HStack {
-                Text("\(viewModel.answered)/\(viewModel.playerCount) answered")
+                Text("\(liveAnswered ?? viewModel.answered)/\(livePlayerCount ?? viewModel.playerCount) answered")
                     .foregroundStyle(.secondary)
                 Spacer()
                 Text("Score \(viewModel.score.formatted())")
@@ -1140,6 +1310,9 @@ struct QuestionView: View {
         .background(Theme.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .task(id: viewModel.phase) { await runPhase() }
+        .onChange(of: viewModel.phase) { _, phase in
+            if phase == .waiting || phase == .timeUp { onAnswered() }
+        }
     }
 
     // MARK: Header (X, title, timer)
@@ -1331,12 +1504,21 @@ extension RoomPlayer {
 }
 
 struct LiveScoresView: View {
+    /// How the game moves on: by itself, or when the host taps the button.
+    enum Advance: Equatable {
+        case automatic
+        case host(finished: Int, total: Int)
+        case waitForHost
+    }
+
     var questionNumber: Int
     var correctAnswer: String
     var players: [RoomPlayer]
     var myName: String = "You"
     var isLastQuestion = false
+    var advance: Advance = .automatic
     var onNext: () -> Void = {}
+    var onQuit: () -> Void = {}
 
     @State private var secondsLeft = 5
     @State private var showRules = false
@@ -1359,13 +1541,7 @@ struct LiveScoresView: View {
                     .gameListRow()
             }
 
-            Text(isLastQuestion ? "Final results in \(secondsLeft)s"
-                                : "Next question in \(secondsLeft)s")
-                .font(.caption.weight(.semibold))
-                .monospacedDigit()
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .pqCard()
+            nextStep
                 .frame(maxWidth: .infinity)
                 .gameListRow(top: 16)
         }
@@ -1376,6 +1552,14 @@ struct LiveScoresView: View {
         .gameNavBar("Scores - Question \(questionNumber)")
         .navigationBarBackButtonHidden()
         .toolbar {
+            if advance != .automatic {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: onQuit) {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("Leave game")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showRules = true } label: {
                     Image(systemName: "info.circle")
@@ -1388,6 +1572,7 @@ struct LiveScoresView: View {
                 .presentationDetents([.medium])
         }
         .task {
+            guard advance == .automatic else { return }
             do {
                 while secondsLeft > 0 {
                     try await Task.sleep(for: .seconds(1))
@@ -1398,6 +1583,37 @@ struct LiveScoresView: View {
                 // screen was closed early – do nothing
             }
         }
+    }
+
+    @ViewBuilder
+    private var nextStep: some View {
+        switch advance {
+        case .automatic:
+            pill(isLastQuestion ? "Final results in \(secondsLeft)s" : "Next question in \(secondsLeft)s")
+        case .waitForHost:
+            pill(isLastQuestion ? "Waiting for the host to show the results…"
+                                : "Waiting for the host to open the next question…")
+        case .host(let finished, let total):
+            VStack(spacing: 8) {
+                Button(isLastQuestion ? "Show Final Results" : "Next Question", action: onNext)
+                    .buttonStyle(.gamePrimary)
+                    .disabled(finished < total)
+                if finished < total {
+                    Text("Waiting for players: \(finished)/\(total) finished")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func pill(_ text: String) -> some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .monospacedDigit()
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .pqCard()
     }
 
     private func scoreRow(rank: Int, player: RoomPlayer) -> some View {
@@ -1712,6 +1928,9 @@ struct GameFlowView: View {
     @State private var game: GameViewModel
     @State private var samplePlayers: [RoomPlayer]
     @State private var stage: Stage = .question
+    /// Kept when the game ends, so the podium doesn't change when somebody leaves or plays again.
+    @State private var finalPlayers: [RoomPlayer] = []
+    @State private var showClosed = false
 
     /// Live players from Firestore, or sample players in previews and tournament rounds.
     private var players: [RoomPlayer] { lobby?.room.players ?? samplePlayers }
@@ -1752,34 +1971,54 @@ struct GameFlowView: View {
     var body: some View {
         stageView
             .alert("Leave the game?", isPresented: $confirmQuit) {
-                Button("Leave", role: .destructive) {
-                    // let the alert finish closing first, or the navigation back is ignored
-                    Task {
-                        try? await Task.sleep(for: .milliseconds(350))
-                        onHome()
-                    }
-                }
+                Button("Leave", role: .destructive) { leaveAfterAlert() }
                 Button("Keep Playing", role: .cancel) {}
             } message: {
                 Text("You will leave this game and can't come back to it.")
             }
+            .alert(lobby?.closedTitle ?? "", isPresented: $showClosed) {
+                Button("OK") { leaveAfterAlert() }
+            } message: {
+                Text(lobby?.closedMessage ?? "")
+            }
+            .onChange(of: lobby?.roomClosed) { _, closed in
+                guard closed == true, stage != .final else { return }
+                confirmQuit = false
+                showClosed = true
+            }
+            .onChange(of: lobby?.room.currentQuestion) { followHost() }
+    }
+
+    /// Lets the alert finish closing first, or the navigation back is ignored.
+    private func leaveAfterAlert() {
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            onHome()
+        }
     }
 
     @ViewBuilder
     private var stageView: some View {
         switch stage {
         case .question:
-            QuestionView(viewModel: game, onQuestionDone: questionDone, onQuit: { confirmQuit = true })
+            QuestionView(viewModel: game,
+                         liveAnswered: lobby?.answeredCount(question: game.index),
+                         livePlayerCount: lobby?.room.players.count,
+                         onAnswered: { lobby?.updateMyAnswered(game.index + 1) },
+                         onQuestionDone: questionDone,
+                         onQuit: { confirmQuit = true })
         case .scores:
             LiveScoresView(questionNumber: game.index + 1,
                            correctAnswer: correctAnswerText,
                            players: players,
                            myName: myName,
                            isLastQuestion: game.isLastQuestion,
-                           onNext: next)
+                           advance: advance,
+                           onNext: goToNext,
+                           onQuit: { confirmQuit = true })
                 .id(game.index)
         case .final:
-            FinalResultsView(players: players,
+            FinalResultsView(players: finalPlayers,
                              myName: myName,
                              onPlayAgain: onPlayAgain,
                              onHome: onHome,
@@ -1798,7 +2037,7 @@ struct GameFlowView: View {
     private func questionDone() {
         if let lobby {
             // Firestore: save my score, the other phones save theirs
-            lobby.updateMyScore(game.score)
+            lobby.updateMyScore(game.score, finished: game.index + 1)
         } else {
             for index in samplePlayers.indices {
                 if samplePlayers[index].name == myName {
@@ -1810,10 +2049,33 @@ struct GameFlowView: View {
             }
         }
         stage = .scores
+        followHost()
+    }
+
+    private var advance: LiveScoresView.Advance {
+        guard let lobby else { return .automatic }
+        guard lobby.isHost else { return .waitForHost }
+        return .host(finished: lobby.finishedCount(question: game.index), total: lobby.room.players.count)
+    }
+
+    /// Online the host opens the next question for everyone; otherwise this phone just moves on.
+    private func goToNext() {
+        if let lobby {
+            lobby.openQuestion(game.index + 1)
+        } else {
+            next()
+        }
+    }
+
+    /// Moves to the question the host opened, once this phone has finished its own.
+    private func followHost() {
+        guard let lobby, stage == .scores, lobby.room.currentQuestion > game.index else { return }
+        next()
     }
 
     private func next() {
         if game.isLastQuestion {
+            finalPlayers = players
             stage = .final
             onFinished(players)
             saveToHistory()
@@ -1854,6 +2116,7 @@ final class RoomsFlowViewModel {
     var myName: String
     var myID = ""                       // Firebase user id ("" = sample data)
     var isCreating = false
+    var errorTitle = ""
     var errorMessage: String?
 
     @ObservationIgnored private let firebase = GameFirebase.shared
@@ -1903,6 +2166,7 @@ final class RoomsFlowViewModel {
                 }
                 openLobby(saved)
             } catch {
+                errorTitle = "Could not create the room"
                 errorMessage = error.localizedDescription
             }
             isCreating = false
@@ -1923,6 +2187,13 @@ final class RoomsFlowViewModel {
 
     /// Final Results → Play Again → back to the same Lobby
     func playAgain() {
+        if let lobby, lobby.roomClosed {
+            // the host left while I was looking at the results
+            errorTitle = lobby.closedTitle
+            errorMessage = lobby.closedMessage
+            goHome()
+            return
+        }
         lobby?.resetForNewGame()
         path = [.lobby]
     }
@@ -1957,7 +2228,7 @@ struct RoomsFlowView: View {
             if path.isEmpty { flow.leaveRoom() }
             isAtRoot?.wrappedValue = path.isEmpty
         }
-        .alert("Could not create the room",
+        .alert(flow.errorTitle,
                isPresented: Binding(get: { flow.errorMessage != nil },
                                     set: { if !$0 { flow.errorMessage = nil } })) {
             Button("OK", role: .cancel) {}

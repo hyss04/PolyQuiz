@@ -6,7 +6,9 @@
 //
 //  Firestore layout:
 //    rooms/{CODE}          code, hostName, category, difficulty, maxPlayers, questionCount,
-//                          isPrivate, status, players: { uid: { name, isHost, isReady, score, joinedAt } }
+//                          isPrivate, status, currentQuestion,
+//                          players: { uid: { name, isHost, isReady, score, answered, finished,
+//                                            heartbeat, joinedAt } }
 //    tournaments/{id}      name, code, hostID, hostName, date, category, maxPlayers, prize,
 //                          status, playedRounds, rounds: [ { id, quizTitle, questionCount } ],
 //                          players: { uid: { name, roundScores, joinedAt } }
@@ -55,7 +57,7 @@ final class GameFirebase {
     // MARK: - Sign in
 
     /// Uses the account from Log In (F1). If nobody is logged in yet, signs in anonymously
-    /// So Rooms and Tournaments can still be tested on their own.
+    /// so Rooms and Tournaments can still be tested on their own.
     func signIn() async throws -> GamePlayerID {
         if let me, me.uid == Auth.auth().currentUser?.uid { return me }
 
@@ -132,18 +134,38 @@ final class GameFirebase {
         try await rooms.document(code).updateData(["status": status.rawValue])
     }
 
-    func setScore(code: String, uid: String, score: Int) async throws {
-        try await rooms.document(code).updateData(["players.\(uid).score": score])
+    func setAnswered(code: String, uid: String, count: Int) async throws {
+        try await rooms.document(code).updateData(["players.\(uid).answered": count])
     }
 
-    /// "Play Again": my score goes back to 0, a player must press Ready again,
-    /// And the host moves the room back to the lobby.
-    func resetRoom(code: String, uid: String, isHost: Bool) async throws {
-        var changes: [String: Any] = ["players.\(uid).score": 0]
+    func setScore(code: String, uid: String, score: Int, finished: Int) async throws {
+        try await rooms.document(code).updateData(["players.\(uid).score": score,
+                                                   "players.\(uid).finished": finished])
+    }
+
+    /// The host opens a question for every phone in the room.
+    func setCurrentQuestion(code: String, _ index: Int) async throws {
+        try await rooms.document(code).updateData(["currentQuestion": index])
+    }
+
+    /// "I'm still connected." Returns when the server has received it.
+    func sendHeartbeat(code: String, uid: String) async throws {
+        try await rooms.document(code).updateData(["players.\(uid).heartbeat": Date().timeIntervalSince1970])
+    }
+
+    /// "Play Again": the given players start from 0 and must press Ready again.
+    /// The host also moves the room back to the lobby.
+    func resetRoom(code: String, players: [RoomPlayer], isHost: Bool) async throws {
+        var changes: [String: Any] = [:]
+        for player in players {
+            changes["players.\(player.id).score"] = 0
+            changes["players.\(player.id).answered"] = 0
+            changes["players.\(player.id).finished"] = 0
+            changes["players.\(player.id).isReady"] = player.isHost
+        }
         if isHost {
             changes["status"] = Room.Status.waiting.rawValue
-        } else {
-            changes["players.\(uid).isReady"] = false
+            changes["currentQuestion"] = 0
         }
         try await rooms.document(code).updateData(changes)
     }
@@ -185,7 +207,7 @@ final class GameFirebase {
             "category": tournament.category.rawValue,
             "maxPlayers": tournament.maxPlayers,
             "prize": tournament.prize,
-            "rounds": tournament.rounds.map(Self.data(for:))
+            "rounds": tournament.rounds.map { Self.data(for: $0) }
         ])
     }
 
@@ -242,6 +264,7 @@ final class GameFirebase {
             "questionCount": room.questionCount,
             "isPrivate": room.isPrivate,
             "status": room.status.rawValue,
+            "currentQuestion": room.currentQuestion,
             "players": players,
             "createdAt": FieldValue.serverTimestamp()
         ]
@@ -252,6 +275,9 @@ final class GameFirebase {
          "isHost": player.isHost,
          "isReady": player.isReady,
          "score": player.score,
+         "answered": player.answered,
+         "finished": player.finished,
+         "heartbeat": player.heartbeat,
          "joinedAt": order]
     }
 
@@ -259,13 +285,18 @@ final class GameFirebase {
         guard let data = snapshot.data() else { return nil }
         let playerData = data["players"] as? [String: [String: Any]] ?? [:]
         let players = playerData
+            // a late write from a phone that was already removed has no name
+            .filter { $0.value["name"] != nil }
             .map { uid, value in
                 (order: value["joinedAt"] as? Double ?? 0,
                  player: RoomPlayer(id: uid,
                                     name: value["name"] as? String ?? "Player",
                                     isHost: value["isHost"] as? Bool ?? false,
                                     isReady: value["isReady"] as? Bool ?? false,
-                                    score: value["score"] as? Int ?? 0))
+                                    score: value["score"] as? Int ?? 0,
+                                    answered: value["answered"] as? Int ?? 0,
+                                    finished: value["finished"] as? Int ?? 0,
+                                    heartbeat: value["heartbeat"] as? Double ?? 0))
             }
             .sorted { $0.order < $1.order }
             .map(\.player)
@@ -279,7 +310,8 @@ final class GameFirebase {
                     questionCount: data["questionCount"] as? Int ?? 5,
                     isPrivate: data["isPrivate"] as? Bool ?? false,
                     players: players,
-                    status: Room.Status(rawValue: data["status"] as? String ?? "") ?? .waiting)
+                    status: Room.Status(rawValue: data["status"] as? String ?? "") ?? .waiting,
+                    currentQuestion: data["currentQuestion"] as? Int ?? 0)
     }
 
     private static func data(for tournament: Tournament) -> [String: Any] {
@@ -300,7 +332,7 @@ final class GameFirebase {
             "prize": tournament.prize,
             "status": tournament.status.rawValue,
             "playedRounds": tournament.playedRounds,
-            "rounds": tournament.rounds.map(data(for:)),
+            "rounds": tournament.rounds.map { data(for: $0) },
             "players": players
         ]
     }
