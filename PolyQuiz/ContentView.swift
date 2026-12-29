@@ -85,7 +85,7 @@ private struct LoadingView: View {
 }
 
 /// The app after logging in: the five tabs from the Figma, with Admin in place of Ranks for Admin accounts.
-/// Practice, Rooms, Ranks and Admin are TEMPORARY placeholders until their owners' screens are ready.
+/// Practice, Ranks and Admin are TEMPORARY placeholders until their owners' screens are ready.
 enum AppTab: Hashable {
     case home, practice, rooms, ranks, profile, admin
 }
@@ -106,7 +106,8 @@ private struct MainTabView: View {
                 ComingSoonView(title: "Practice", owner: "Hasan — Feature 4", detail: practiceRequest?.category)
             }
             Tab("Rooms", systemImage: "door.left.hand.open", value: .rooms) {
-                ComingSoonView(title: "Rooms", owner: "Jaffar — Feature 3")
+                // Jaffar's Rooms (Feature 3) and Tournaments (Feature 9)
+                PlayHubView(canHost: [.ChallengeHost, .Admin].contains(session.user?.userRole))
             }
             // The iPhone tab bar fits 5 tabs, so admins get Admin in place of Ranks.
             // Mohammed's Admin Question Review (Feature 10) goes here.
