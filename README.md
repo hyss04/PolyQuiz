@@ -178,3 +178,39 @@ admin) and at least two players. `RoomTests` covers typed numbers, lost connecti
 
 - A player's weekly, monthly and category points appear after they open this version of the app once.
 - Adding a friend is one-sided: the other player isn't asked to accept.
+
+## Practice, Daily Challenge, Badges and Level & XP (Hasan — 202400787)
+
+### Practice flow
+
+`PracticeView` (categories) -> `PracticeSessionScreen` -> `PracticeQuestionView`
+-> `PracticeResultView`. Rules live in `PracticeEngine` (80%+ levels up, under
+40% levels down) and state in `PracticeSession`. Questions come from a
+`QuestionProvider` and AI explanations from an `ExplanationProvider`; both
+currently return sample data, so Firestore / Firebase AI can be plugged in
+without changing any screen.
+
+### Badges and Level & XP
+
+`BadgesScreen` shows the grid. Tapping an unlocked badge opens `PinBadgeSheet`
+(max `BadgeRules.maxPinned` = 3 pinned), a locked one opens `BadgeDetailView`
+(progress, reward, "Go to ..." button), and the "New badge" banner opens
+`BadgeUnlockedModal`. Pin and tab-switch logic lives in `AppSessionStore`
+(`togglePin`, `selectedTab`); badge rules and hints live in `Badges.swift`.
+`LevelXPScreen` reads XP from the session and uses `XPRules` for levels,
+unlocks and earn rates.
+
+### Daily Challenge
+
+- `DailyStreak` (Core/Services): which days were completed, current/best streak,
+  the Monday-Sunday row, once-a-day check. Pure value type, easy to unit-test.
+- `DailyQuestionSet`: the same 5 questions for everyone on a given date (seeded by date).
+- `XPRules.dailyChallengeXP`: 50 XP, +20 if the streak was already going, +10 if perfect
+  (so 70 normally and 80 for a perfect day).
+- `AppSessionStore.completeDailyChallenge` records the day, awards XP and returns a
+  `DailyOutcome` for `PerfectDayView`. `DailyChallengeRunScreen` plays the questions
+  with the normal Question screen, then swaps in the result.
+- `BadgeEngine` (Badges/) turns stats into badge progress (streak badges, 100 Games,
+  Perfect Score). `AppSessionStore.refreshBadges` shows the banner and pays the badge XP.
+
+Finished games are saved to the player's history. Badges, XP and practice levels are still in memory (sample data).

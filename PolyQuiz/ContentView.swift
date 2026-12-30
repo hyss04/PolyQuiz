@@ -73,21 +73,23 @@ private struct LoadingView: View {
 }
 
 /// The app after logging in: the five tabs from the Figma, with Admin in place of Ranks for Admin accounts.
-/// Practice, Ranks and Admin are TEMPORARY placeholders until their owners' screens are ready.
+/// Admin is a TEMPORARY placeholder until its owner's screens are ready.
 enum AppTab: Hashable {
     case home, practice, rooms, ranks, profile, admin
 }
 
 private struct MainTabView: View {
-    @State private var selection: AppTab = .home
+    /// Practice, badges and XP state. Its `selectedTab` drives the tab bar, so badge buttons can switch tabs.
+    @State private var practice = AppSessionStore()
+    /// The category Practice should open, set by Home and Profile buttons.
     @State private var practiceRequest: PracticeRequest?
     @State private var showsAIGenerator = false
     @Environment(SessionStore.self) private var session
 
     var body: some View {
-        TabView(selection: $selection) {
+        TabView(selection: $practice.selectedTab) {
             Tab("Home", systemImage: "house", value: .home) {
-                HomeView(onOpen: { selection = $0 }, onPractice: openPractice)
+                HomeView(onOpen: { practice.selectedTab = $0 }, onPractice: openPractice)
                     .safeAreaInset(edge: .bottom) {
                         if canCreateQuizzes {
                             Button("Generate Quiz with AI", systemImage: "sparkles") { showsAIGenerator = true }
@@ -98,7 +100,7 @@ private struct MainTabView: View {
                     }
             }
             Tab("Practice", systemImage: "list.bullet.rectangle", value: .practice) {
-                ComingSoonView(title: "Practice", owner: "Hasan — Feature 4", detail: practiceRequest?.category)
+                PracticeTab(request: $practiceRequest)
             }
             Tab("Rooms", systemImage: "door.left.hand.open", value: .rooms) {
                 // Jaffar's Rooms (Feature 3) and Tournaments (Feature 9)
@@ -119,7 +121,8 @@ private struct MainTabView: View {
                 ProfileView(onPlay: openPractice)
             }
         }
-        .tint(Color.navyLink)
+        .tint(Color.navyLink)   // navy, cyan in dark mode
+        .environment(practice)
         .fullScreenCover(isPresented: $showsAIGenerator) { PolyAIGeneratorView() }
     }
 
@@ -130,7 +133,7 @@ private struct MainTabView: View {
 
     private func openPractice(_ request: PracticeRequest?) {
         practiceRequest = request
-        selection = .practice
+        practice.selectedTab = .practice
     }
 }
 

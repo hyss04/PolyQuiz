@@ -25,6 +25,8 @@ struct QuizQuestion: Identifiable, Codable, Hashable {
     var explanation: String?
     var isAIGenerated: Bool
     var isFlagged: Bool
+    /// Optional, so questions saved without a category still decode.
+    var category: QuizCategory?
 
     init(
         id: String = UUID().uuidString,
@@ -35,7 +37,8 @@ struct QuizQuestion: Identifiable, Codable, Hashable {
         timeLimitSeconds: Int = 20,
         explanation: String? = nil,
         isAIGenerated: Bool = false,
-        isFlagged: Bool = false
+        isFlagged: Bool = false,
+        category: QuizCategory? = nil
     ) {
         self.id = id
         self.prompt = prompt
@@ -46,5 +49,30 @@ struct QuizQuestion: Identifiable, Codable, Hashable {
         self.explanation = explanation
         self.isAIGenerated = isAIGenerated
         self.isFlagged = isFlagged
+        self.category = category
+    }
+}
+
+extension QuestionDifficulty {
+    var rank: Int {
+        switch self {
+        case .easy: return 0
+        case .medium: return 1
+        case .hard: return 2
+        }
+    }
+
+    var harder: QuestionDifficulty {
+        switch self {
+        case .easy: return .medium
+        case .medium, .hard: return .hard
+        }
+    }
+
+    var easier: QuestionDifficulty {
+        switch self {
+        case .easy, .medium: return .easy
+        case .hard: return .medium
+        }
     }
 }

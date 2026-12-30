@@ -74,12 +74,6 @@ struct AppNotification: Codable, Identifiable, Hashable {
 
 // MARK: - Categories
 
-/// Quiz categories a player can pick as favourites (same names as the Figma).
-/// The Practice feature (Hasan) owns the real category list; keep the names in step with it.
-enum QuizCategory {
-    static let all = ["Reasoning", "Memory", "Language", "General Knowledge", "Bahrain", "Science"]
-}
-
 // MARK: - Preferences (kept on the device, as the brief allows)
 
 enum AppPreferences {
