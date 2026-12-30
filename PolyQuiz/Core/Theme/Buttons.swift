@@ -8,6 +8,7 @@
 
 import SwiftUI
 
+/// Shared look of the buttons: they get a little smaller when pressed.
 private struct PQButtonBody: View {
     let configuration: ButtonStyleConfiguration
     let fill: Color
@@ -27,12 +28,12 @@ private struct PQButtonBody: View {
             .background(isEnabled ? fill.opacity(configuration.isPressed ? 0.82 : 1.0) : Theme.muted.opacity(0.4))
             .clipShape(shape)
             .overlay(
-                shape.stroke(isEnabled ? Theme.ink : Theme.muted, lineWidth: Theme.border)
+                shape.stroke(isEnabled ? Theme.outline : Theme.muted, lineWidth: Theme.border)
             )
             .background {
                 if isEnabled {
                     shape
-                        .fill(Theme.ink.opacity(0.85))
+                        .fill(Theme.shadow)
                         .offset(x: Theme.shadowOffset, y: Theme.shadowOffset)
                 }
             }

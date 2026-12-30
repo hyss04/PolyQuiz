@@ -6,11 +6,14 @@
 //
 //  Firestore layout:
 //    rooms/{CODE}          code, hostName, category, difficulty, maxPlayers, questionCount,
-//                          isPrivate, status, currentQuestion,
+//                          isPrivate, status, currentQuestion, quizTitle, secondsPerQuestion,
+//                          questions: [ { id, text, options, correctIndex } ],
 //                          players: { uid: { name, isHost, isReady, score, answered, finished,
 //                                            heartbeat, joinedAt } }
 //    tournaments/{id}      name, code, hostID, hostName, date, category, maxPlayers, prize,
-//                          status, playedRounds, rounds: [ { id, quizTitle, questionCount } ],
+//                          status, approval ("Pending" / "Approved" / "Rejected"), rejectionReason,
+//                          playedRounds, rounds: [ { id, quizTitle, questionCount,
+//                          and for a created quiz: category, secondsPerQuestion, questions } ],
 //                          players: { uid: { name, roundScores, joinedAt } }
 //
 
@@ -25,10 +28,12 @@ struct GamePlayerID: Equatable {
     var name: String
 }
 
+/// What can go wrong, in words the player understands.
 enum GameFirebaseError: LocalizedError {
     case roomNotFound, roomFull, roomStarted
     case tournamentNotFound, tournamentFull, tournamentClosed
 
+    /// The text shown in the app.
     var errorDescription: String? {
         switch self {
         case .roomNotFound:       "Room not found. Check the code and try again."
@@ -207,8 +212,18 @@ final class GameFirebase {
             "category": tournament.category.rawValue,
             "maxPlayers": tournament.maxPlayers,
             "prize": tournament.prize,
-            "rounds": tournament.rounds.map { Self.data(for: $0) }
+            "rounds": tournament.rounds.map { Self.data(for: $0) },
+            "approval": tournament.approval.rawValue,
+            "rejectionReason": tournament.rejectionReason
         ])
+    }
+
+    /// The admin's answer to a tournament request. The Firestore rules only let admins approve.
+    func setApproval(tournamentID: String, _ approval: Tournament.Approval, reason: String = "") async throws {
+        let document = tournaments.document(tournamentID)
+        try await withTimeout(seconds: 10) {
+            try await document.updateData(["approval": approval.rawValue, "rejectionReason": reason])
+        }
     }
 
     func setStatus(tournamentID: String, _ status: Tournament.Status, playedRounds: Int? = nil) async throws {
@@ -221,6 +236,7 @@ final class GameFirebase {
         try await tournaments.document(id).delete()
     }
 
+    /// Adds me to the tournament if there is still a place.
     func joinTournament(_ id: String) async throws {
         let me = try await signIn()
         let reference = tournaments.document(id)
@@ -265,11 +281,33 @@ final class GameFirebase {
             "isPrivate": room.isPrivate,
             "status": room.status.rawValue,
             "currentQuestion": room.currentQuestion,
+            "quizTitle": room.quizTitle ?? "",
+            "quizID": room.quizID ?? "",
+            "questions": room.questions.map { data(for: $0) },
+            "secondsPerQuestion": room.secondsPerQuestion,
             "players": players,
             "createdAt": FieldValue.serverTimestamp()
         ]
     }
 
+    static func data(for question: GameQuestion) -> [String: Any] {
+        ["id": question.id,
+         "text": question.text,
+         "options": question.options,
+         "correctIndex": question.correctIndex]
+    }
+
+    /// Skips a question that can't be shown, instead of stopping the game.
+    static func questions(from value: Any?) -> [GameQuestion] {
+        (value as? [[String: Any]] ?? []).compactMap { data in
+            guard let text = data["text"] as? String, let options = data["options"] as? [String],
+                  let correct = data["correctIndex"] as? Int,
+                  (2...4).contains(options.count), options.indices.contains(correct) else { return nil }
+            return GameQuestion(id: data["id"] as? String ?? text, text: text, options: options, correctIndex: correct)
+        }
+    }
+
+    /// A player as Firestore fields.
     private static func data(for player: RoomPlayer, order: Double) -> [String: Any] {
         ["name": player.name,
          "isHost": player.isHost,
@@ -281,6 +319,7 @@ final class GameFirebase {
          "joinedAt": order]
     }
 
+    /// A room from its Firestore document.
     private static func room(from snapshot: DocumentSnapshot) -> Room? {
         guard let data = snapshot.data() else { return nil }
         let playerData = data["players"] as? [String: [String: Any]] ?? [:]
@@ -311,9 +350,14 @@ final class GameFirebase {
                     isPrivate: data["isPrivate"] as? Bool ?? false,
                     players: players,
                     status: Room.Status(rawValue: data["status"] as? String ?? "") ?? .waiting,
-                    currentQuestion: data["currentQuestion"] as? Int ?? 0)
+                    currentQuestion: data["currentQuestion"] as? Int ?? 0,
+                    quizTitle: (data["quizTitle"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                    quizID: (data["quizID"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                    questions: questions(from: data["questions"]),
+                    secondsPerQuestion: max(5, data["secondsPerQuestion"] as? Int ?? 15))
     }
 
+    /// A tournament as Firestore fields.
     private static func data(for tournament: Tournament) -> [String: Any] {
         var players: [String: Any] = [:]
         for (index, player) in tournament.players.enumerated() {
@@ -333,16 +377,27 @@ final class GameFirebase {
             "status": tournament.status.rawValue,
             "playedRounds": tournament.playedRounds,
             "rounds": tournament.rounds.map { data(for: $0) },
-            "players": players
+            "players": players,
+            "approval": tournament.approval.rawValue,
+            "rejectionReason": tournament.rejectionReason
         ]
     }
 
+    /// A round as Firestore fields.
     private static func data(for round: TournamentRound) -> [String: Any] {
-        ["id": round.id,
-         "quizTitle": round.quiz?.title ?? "",
-         "questionCount": round.quiz?.questionCount ?? 0]
+        var data: [String: Any] = ["id": round.id,
+                                   "quizTitle": round.quiz?.title ?? "",
+                                   "questionCount": round.quiz?.questionCount ?? 0]
+        if let quiz = round.quiz, !quiz.questions.isEmpty {
+            data["category"] = quiz.category?.rawValue ?? ""
+            data["secondsPerQuestion"] = quiz.secondsPerQuestion
+            data["quizID"] = quiz.quizID ?? ""
+            data["questions"] = quiz.questions.map { Self.data(for: $0) }
+        }
+        return data
     }
 
+    /// A tournament from its Firestore document.
     private static func tournament(from snapshot: DocumentSnapshot) -> Tournament? {
         guard let data = snapshot.data() else { return nil }
 
@@ -350,7 +405,12 @@ final class GameFirebase {
             let title = value["quizTitle"] as? String ?? ""
             return TournamentRound(id: value["id"] as? String ?? UUID().uuidString,
                                    quiz: title.isEmpty ? nil
-                                       : TournamentQuiz(title: title, questionCount: value["questionCount"] as? Int ?? 5))
+                                       : TournamentQuiz(title: title,
+                                                        questionCount: value["questionCount"] as? Int ?? 5,
+                                                        category: Room.Category(rawValue: value["category"] as? String ?? ""),
+                                                        quizID: (value["quizID"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                                                        questions: questions(from: value["questions"]),
+                                                        secondsPerQuestion: max(5, value["secondsPerQuestion"] as? Int ?? 15)))
         }
 
         let playerData = data["players"] as? [String: [String: Any]] ?? [:]
@@ -376,6 +436,9 @@ final class GameFirebase {
                           status: Tournament.Status(rawValue: data["status"] as? String ?? "") ?? .upcoming,
                           playedRounds: data["playedRounds"] as? Int ?? 0,
                           prize: data["prize"] as? String ?? "Winner badge + 500 XP",
-                          hostID: data["hostID"] as? String ?? "")
+                          hostID: data["hostID"] as? String ?? "",
+                          // tournaments made before approvals existed stay open
+                          approval: Tournament.Approval(rawValue: data["approval"] as? String ?? "") ?? .approved,
+                          rejectionReason: data["rejectionReason"] as? String ?? "")
     }
 }

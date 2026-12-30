@@ -24,7 +24,7 @@ struct PracticeSessionScreen: View {
         difficulty: QuestionDifficulty,
         timed: Bool,
         count: Int = 10,
-        provider: any QuestionProvider = SampleQuestionProvider(),
+        provider: any QuestionProvider = SharedQuestionProvider(),
         onFinish: @escaping (PracticeResult) -> Void
     ) {
         self.category = category
@@ -62,6 +62,7 @@ struct PracticeSessionScreen: View {
         .task { await load() }
     }
 
+    /// Gets the questions and starts the game.
     private func load() async {
         guard session == nil else { return }
         do {

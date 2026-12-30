@@ -25,12 +25,17 @@ struct GameResult: Codable, Identifiable, Hashable {
     var place: Int?                     // 1 = won; nil for solo practice
     var playedAt: Date = .now
     var answers: [AnsweredQuestion] = []
+    /// Points earned in a room or tournament, speed bonus included.
+    /// nil for Practice games and for games saved before points were kept.
+    var points: Int?
+    /// The created quiz that was played (nil = mixed questions). Counts its plays for the creator.
+    var quizID: String?
 
     /// 0...1
     var accuracy: Double { total > 0 ? Double(score) / Double(total) : 0 }
     var isWin: Bool { place == 1 }
 
-    /// "Reasoning · Hard"
+    /// "Science · Hard"
     var title: String { "\(category) · \(difficulty)" }
 
     /// "1st", "2nd", "3rd", "4th"…
@@ -60,6 +65,7 @@ struct AnsweredQuestion: Codable, Hashable, Identifiable {
 // MARK: - Notifications
 
 struct AppNotification: Codable, Identifiable, Hashable {
+    /// What the notification is about; decides its icon.
     enum Kind: String, Codable {
         case quizRejected, quizApproved, badge, friendRequest, tournament, weekly, general
     }

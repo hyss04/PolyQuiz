@@ -16,14 +16,28 @@ import FirebaseFirestore
 struct TournamentQuiz: Identifiable, Codable, Hashable {
     var title: String
     var questionCount: Int
+    /// Set for a created quiz, and saved with the round so everyone plays the same questions.
+    var category: Room.Category?
+    var quizID: String?
+    var questions: [GameQuestion] = []
+    var secondsPerQuestion = 15
     var id: String { title }
 }
 
+extension TournamentQuiz {
+    init(_ quiz: PlayableQuiz) {
+        self.init(title: quiz.title, questionCount: quiz.questions.count, category: quiz.roomCategory,
+                  quizID: quiz.id, questions: quiz.gameQuestions, secondsPerQuestion: quiz.secondsPerQuestion)
+    }
+}
+
+/// One round: the quiz it uses (or mixed questions) and its state.
 struct TournamentRound: Identifiable, Codable, Hashable {
     var id = UUID().uuidString
     var quiz: TournamentQuiz?          // nil = host has not picked a quiz yet
 }
 
+/// One player in a tournament, with the points of every round.
 struct TournamentPlayer: Identifiable, Codable, Hashable {
     var id = UUID().uuidString
     var name: String
@@ -36,6 +50,7 @@ struct TournamentPlayer: Identifiable, Codable, Hashable {
     }
 }
 
+/// A tournament as it is saved in Firestore.
 struct Tournament: Identifiable, Codable, Hashable {
     var id = UUID().uuidString
     var name: String
@@ -50,7 +65,17 @@ struct Tournament: Identifiable, Codable, Hashable {
     var playedRounds = 0
     var prize = "Winner badge + 500 XP"
     var hostID = ""                    // Firebase user id of the Challenge Host
+    var approval: Approval = .approved // a Challenge Host asks an admin first; admins don't have to
+    var rejectionReason = ""
 
+    /// An admin decides whether a host's tournament is shown to players.
+    enum Approval: String, Codable {
+        case pending = "Pending"
+        case approved = "Approved"
+        case rejected = "Rejected"
+    }
+
+    /// From draft to finished.
     enum Status: String, Codable {
         case draft = "Draft"
         case upcoming = "Upcoming"
@@ -74,21 +99,13 @@ struct Tournament: Identifiable, Codable, Hashable {
     }
 
     var statusText: String {
-        status == .live ? "Live · Round \(currentRoundNumber)/\(rounds.count)" : status.rawValue
+        if approval == .pending { return "Waiting for approval" }
+        if approval == .rejected { return "Rejected" }
+        return status == .live ? "Live · Round \(currentRoundNumber)/\(rounds.count)" : status.rawValue
     }
 
     var dateText: String {
         date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
-    }
-
-    func isJoined(_ name: String) -> Bool {
-        players.contains { $0.name == name }
-    }
-
-    /// True when this player already saved a score for the round that is live now.
-    func hasPlayedCurrentRound(_ name: String) -> Bool {
-        guard let player = players.first(where: { $0.name == name }) else { return false }
-        return player.roundScores.count > playedRounds
     }
 
     /// Invite code with letters and numbers, e.g. "QZ-7K2P".
@@ -190,7 +207,7 @@ extension Tournament {
                    rounds: rounds([quiz[1], quiz[4]]),
                    players: samplePlayers(12, played: 0, withMe: false)),
         Tournament(name: "Poly Masters", code: "QZ-M5TP", hostName: "IT Society",
-                   date: day(12, 12, hour: 16), category: .reasoning, maxPlayers: 16,
+                   date: day(12, 12, hour: 16), category: .general, maxPlayers: 16,
                    rounds: rounds([quiz[2], quiz[4], quiz[3]]),
                    players: samplePlayers(10, played: 1), status: .live, playedRounds: 1),
         Tournament(name: "Autumn Cup", code: "QZ-A6CY", hostName: "Poly Student Club",
@@ -214,6 +231,7 @@ enum TournamentFilter: String, CaseIterable {
     }
 }
 
+/// The screens a tournament can open.
 enum TournamentRoute: Hashable {
     case create
     case edit(String)
@@ -231,6 +249,8 @@ final class TournamentsViewModel {
     var pendingBanner: GameBanner?      // shown by the next screen that opens
     var myName: String
     var myID = ""                       // Firebase user id ("" = sample data)
+    /// Admins approve tournaments, so their own don't need it.
+    var isAdmin = false
     var isLoading = false
     var errorMessage: String?
 
@@ -244,10 +264,25 @@ final class TournamentsViewModel {
 
     var isOnline: Bool { !myID.isEmpty }
 
+    /// Online by user id, because two players can have the same name.
+    func isMe(_ player: TournamentPlayer) -> Bool {
+        isOnline ? player.id == myID : player.name == myName
+    }
+
+    func isJoined(_ tournament: Tournament) -> Bool {
+        tournament.players.contains(where: isMe)
+    }
+
+    /// True when I already saved a score for the round that is live now.
+    func hasPlayedCurrentRound(_ tournament: Tournament) -> Bool {
+        guard let me = tournament.players.first(where: isMe) else { return false }
+        return me.roundScores.count > tournament.playedRounds
+    }
+
     // MARK: Live updates
 
     /// Signs in, then keeps `tournaments` in step with Firestore.
-    /// Host mode shows only my tournaments; player mode shows every published one.
+    /// Host mode shows only my tournaments; player mode shows every published and approved one.
     func connect(hostOnly: Bool) async {
         guard GameFirebase.isAvailable, listener == nil else { return }
         tournaments = []                    // no sample data while Firestore loads
@@ -259,7 +294,9 @@ final class TournamentsViewModel {
             tournaments = []
             listener = firebase.listenToTournaments { [weak self] all in
                 guard let self else { return }
-                self.tournaments = all.filter { hostOnly ? $0.hostID == me.uid : $0.status != .draft }
+                self.tournaments = all.filter {
+                    hostOnly ? $0.hostID == me.uid : $0.status != .draft && $0.approval == .approved
+                }
                 self.isLoading = false
             }
         } catch {
@@ -302,6 +339,7 @@ final class TournamentsViewModel {
 
     func create(_ tournament: Tournament) {
         var tournament = tournament
+        tournament.approval = isAdmin ? .approved : .pending
         if isOnline {
             // real players join with the code
             tournament.hostID = myID
@@ -314,15 +352,23 @@ final class TournamentsViewModel {
                 .map { TournamentPlayer(name: $0) }
         }
         tournaments.append(tournament)
-        pendingBanner = GameBanner(title: "Tournament created",
-                                   message: "Share the code so players can join!")
+        pendingBanner = tournament.approval == .pending
+            ? GameBanner(title: "Sent to the admin", message: "Players can join after an admin approves it.")
+            : GameBanner(title: "Tournament created", message: "Share the code so players can join!")
         path = [.manage(tournament.id)]
     }
 
-    func save(_ tournament: Tournament) {
+    /// Saves a new or edited tournament.
+    func save(_ edited: Tournament) {
+        var tournament = edited
+        if tournament.approval == .rejected {       // changed after a rejection: ask again
+            tournament.approval = isAdmin ? .approved : .pending
+            tournament.rejectionReason = ""
+        }
         update(tournament.id) { $0 = tournament }
         save { [firebase] in try await firebase.saveTournament(tournament) }
-        pendingBanner = GameBanner(title: "Changes saved")
+        pendingBanner = edited.approval == .rejected && tournament.approval == .pending
+            ? GameBanner(title: "Sent to the admin again") : GameBanner(title: "Changes saved")
         if !path.isEmpty { path.removeLast() }
     }
 
@@ -337,7 +383,7 @@ final class TournamentsViewModel {
     }
 
     /// Host ends the current round. Online: players saved their own scores,
-    /// So only the round number and status change. Sample data makes up the scores.
+    /// so only the round number and status change. Sample data makes up the scores.
     func nextRound(_ id: String) {
         guard isOnline else {
             update(id) { $0.finishRound(myName: myName, myScore: nil) }
@@ -362,20 +408,16 @@ final class TournamentsViewModel {
     // MARK: Player actions
 
     func join(_ id: String) {
-        let me = myName
-        let myID = myID
         update(id) { tournament in
-            guard !tournament.isJoined(me), !tournament.isFull else { return }
-            tournament.players.append(isOnline ? TournamentPlayer(id: myID, name: me) : TournamentPlayer(name: me))
+            guard !isJoined(tournament), !tournament.isFull else { return }
+            tournament.players.append(isOnline ? TournamentPlayer(id: myID, name: myName)
+                                               : TournamentPlayer(name: myName))
         }
         save { [firebase] in try await firebase.joinTournament(id) }
     }
 
     func leave(_ id: String) {
-        let me = myName
-        update(id) { tournament in
-            tournament.players.removeAll { $0.name == me }
-        }
+        update(id) { $0.players.removeAll(where: isMe) }
         save { [firebase, myID] in try await firebase.leaveTournament(id, uid: myID) }
     }
 
@@ -391,7 +433,7 @@ final class TournamentsViewModel {
         }
         // Online: save only my score for the live round. The host moves to the next round.
         guard let tournament = self.tournament(id),
-              let index = tournament.players.firstIndex(where: { $0.name == me }) else { return }
+              let index = tournament.players.firstIndex(where: isMe) else { return }
         var roundScores = tournament.players[index].roundScores
         while roundScores.count < tournament.playedRounds { roundScores.append(0) }   // missed rounds
         roundScores = Array(roundScores.prefix(tournament.playedRounds)) + [scores[me] ?? 0]
@@ -404,19 +446,27 @@ final class TournamentsViewModel {
     /// The round is played with the Rooms game screens, so build a Room for it.
     func roundRoom(for tournament: Tournament) -> Room {
         let index = min(tournament.playedRounds, tournament.rounds.count - 1)
-        let questions = tournament.rounds[index].quiz?.questionCount ?? 5
+        let quiz = tournament.rounds[index].quiz
+        let questions = quiz?.questionCount ?? 5
         // sample data: the game shows you and up to 4 other players with made-up scores.
         // Online: you play the round on your own; everyone's real score is in Standings.
         let others = isOnline ? [] : tournament.players.map(\.name).filter { $0 != myName }.prefix(4)
         // each round gets its own questions (seed = tournament code + round)
-        return Room(code: "\(tournament.code)-R\(index + 1)",
-                    hostName: tournament.hostName,
-                    category: tournament.category,
-                    difficulty: .medium,
-                    maxPlayers: tournament.maxPlayers,
-                    questionCount: min(questions, QuestionBank.count(for: tournament.category)),
-                    isPrivate: true,
-                    players: ([myName] + others).map { RoomPlayer(name: $0, isReady: true) })
+        var room = Room(code: "\(tournament.code)-R\(index + 1)",
+                        hostName: tournament.hostName,
+                        category: quiz?.category ?? tournament.category,
+                        difficulty: .medium,
+                        maxPlayers: tournament.maxPlayers,
+                        questionCount: min(questions, QuestionBank.count(for: tournament.category)),
+                        isPrivate: true,
+                        players: ([myName] + others).map { RoomPlayer(name: $0, isReady: true) })
+        if let quiz, !quiz.questions.isEmpty {
+            room.quizTitle = quiz.title
+            room.quizID = quiz.quizID
+            room.questions = quiz.questions
+            room.secondsPerQuestion = quiz.secondsPerQuestion
+        }
+        return room
     }
 }
 
@@ -431,16 +481,20 @@ struct TournamentStatusBadge: View {
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
-            .foregroundStyle(status == .live ? Color.white : Theme.ink)
-            .background(status == .live ? Theme.success : status == .draft ? Theme.muted : Color.clear,
+            .foregroundStyle(tournament.approval == .pending ? .black
+                             : tournament.approval == .rejected || status == .live ? .white : Theme.ink)
+            .background(tournament.approval == .pending ? Theme.warning
+                        : tournament.approval == .rejected ? Theme.danger
+                        : status == .live ? Theme.success : status == .draft ? Theme.muted : Color.clear,
                         in: .capsule)
-            .overlay(Capsule().stroke(Theme.ink, lineWidth: 1))
+            .overlay(Capsule().stroke(Theme.outline, lineWidth: 1))
     }
 }
 
+/// Bar that shows how far the round is.
 struct GameProgressBar: View {
     var value: Double                  // 0...1
-    var color: Color = Theme.navy
+    var color: Color = Theme.action
 
     var body: some View {
         GeometryReader { geo in
@@ -451,7 +505,7 @@ struct GameProgressBar: View {
             }
         }
         .frame(height: 6)
-        .overlay(Capsule().stroke(Theme.ink, lineWidth: 1))
+        .overlay(Capsule().stroke(Theme.outline, lineWidth: 1))
         .accessibilityElement()
         .accessibilityValue("\(Int(value * 100)) percent")
     }
@@ -478,10 +532,10 @@ struct TournamentCodeCard: View {
             ShareLink(item: "Join my PolyQuiz tournament \"\(tournament.name)\" with the code \(tournament.code)") {
                 Text("Share")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color(.systemBackground))
+                    .foregroundStyle(Theme.onSelected)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
-                    .background(Theme.ink, in: .capsule)
+                    .background(Theme.selected, in: .capsule)
             }
         }
         .padding()
@@ -489,6 +543,7 @@ struct TournamentCodeCard: View {
     }
 }
 
+/// One player's place, name and points in a tournament.
 struct TournamentScoreRow: View {
     let rank: Int
     let name: String
@@ -498,9 +553,7 @@ struct TournamentScoreRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text("\(rank)")
-                .font(.subheadline.bold())
-                .frame(width: 22)
+            RankMedal(rank: rank)
             if showAvatar {
                 GameAvatar(name: name, size: 28)
             }
@@ -533,7 +586,7 @@ private func tournamentRanking(_ tournament: Tournament, round: Int?) -> [(playe
 
 struct MyTournamentsView: View {
     let viewModel: TournamentsViewModel
-    @State private var filter: TournamentFilter = .live
+    @State private var filter: TournamentFilter = .upcoming     // new ones and requests are here
 
     var body: some View {
         let items = viewModel.tournaments(in: filter)
@@ -575,6 +628,7 @@ struct MyTournamentsView: View {
         .gameNavBar("My Tournaments")
     }
 
+    /// One of the host's own tournaments in the list.
     private func hostCard(_ tournament: Tournament) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(tournament.name)
@@ -615,6 +669,7 @@ struct CreateTournamentView: View {
     @State private var showErrors = false
     @State private var showDatePicker = false
     @State private var banner: GameBanner?
+    @State private var quizzes = QuestionBank.quizzes
 
     init(editing: Tournament? = nil, onSave: @escaping (Tournament) -> Void = { _ in }) {
         self.editing = editing
@@ -639,7 +694,7 @@ struct CreateTournamentView: View {
                         .padding(12)
                         .background(Theme.surface, in: .rect(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8)
-                            .stroke(showErrors && nameMissing ? Theme.danger : Theme.ink, lineWidth: Theme.border))
+                            .stroke(showErrors && nameMissing ? Theme.danger : Theme.outline, lineWidth: Theme.border))
                     if showErrors && nameMissing {
                         Label("Enter a tournament name", systemImage: "exclamationmark.circle")
                             .font(.caption)
@@ -705,7 +760,7 @@ struct CreateTournamentView: View {
                             .foregroundStyle(Theme.ink)
                             .frame(maxWidth: .infinity, minHeight: 40)
                             .overlay(RoundedRectangle(cornerRadius: 8)
-                                .stroke(Theme.ink, style: StrokeStyle(lineWidth: 1, dash: [5])))
+                                .stroke(Theme.outline, style: StrokeStyle(lineWidth: 1, dash: [5])))
                     }
                     .buttonStyle(.plain)
                 }
@@ -720,9 +775,14 @@ struct CreateTournamentView: View {
         }
         .gameNavBar(editing == nil ? "Create Tournament" : "Edit Tournament")
         .gameBanner($banner)
+        .task {
+            await QuestionBank.refresh()
+            quizzes = QuestionBank.quizzes
+        }
         .sheet(isPresented: $showDatePicker) {
             TournamentDatePickerSheet(date: $date)
                 .presentationDetents([.large])
+                .presentationBackground(Theme.sheet)
         }
     }
 
@@ -733,42 +793,60 @@ struct CreateTournamentView: View {
         }
     }
 
+    /// Mixed questions: 5, 10 or 15 of them, never more than the category has.
+    private var mixedQuizzes: [TournamentQuiz] {
+        [5, 10, 15].filter { $0 <= QuestionBank.count(for: category) }
+            .map { TournamentQuiz(title: "Mixed questions", questionCount: $0) }
+    }
+
+    /// One round on the create screen, with its quiz.
     private func roundRow(index: Int, round: TournamentRound) -> some View {
         let missing = showErrors && round.quiz == nil
 
-        return HStack {
-            Text("Round \(index + 1)")
-                .font(.subheadline.bold())
-            Spacer()
-            Menu {
-                ForEach(TournamentQuiz.samples) { quiz in
-                    Button("\(quiz.title) · \(quiz.questionCount) questions") {
-                        rounds[index].quiz = quiz
+        return Menu {
+            if !quizzes.isEmpty {
+                Section("Made by Quiz Creators") {
+                    ForEach(quizzes) { quiz in
+                        Button { rounds[index].quiz = TournamentQuiz(quiz) } label: {
+                            Text(quiz.title)
+                            Text(quiz.details)
+                        }
                     }
                 }
-                if rounds.count > 1 {
-                    Divider()
-                    Button("Remove round", role: .destructive) {
-                        withAnimation { _ = rounds.remove(at: index) }
-                    }
+            }
+            Section("Mixed questions · \(category.rawValue)") {
+                ForEach(mixedQuizzes, id: \.questionCount) { quiz in
+                    Button("\(quiz.questionCount) questions") { rounds[index].quiz = quiz }
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(round.quiz?.title ?? (missing ? "Select a quiz" : "Select quiz"))
+            }
+            if rounds.count > 1 {
+                Divider()
+                Button("Remove round", role: .destructive) {
+                    withAnimation { _ = rounds.remove(at: index) }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text("Round \(index + 1)")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                Group {
+                    Text(round.quiz.map { "\($0.title) · \($0.questionCount)" } ?? (missing ? "Select a quiz" : "Select quiz"))
                     Image(systemName: "chevron.down")
                 }
                 .font(.caption)
                 .foregroundStyle(missing ? Theme.danger : round.quiz == nil ? .secondary : Theme.ink)
             }
+            .padding(12)
+            .background(Theme.surface, in: .rect(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8)
+                .stroke(missing ? Theme.danger : Theme.outline, lineWidth: Theme.border))
+            .contentShape(.rect)        // the whole row opens the menu, not only the text
         }
-        .foregroundStyle(Theme.ink)
-        .padding(12)
-        .background(Theme.surface, in: .rect(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8)
-            .stroke(missing ? Theme.danger : Theme.ink, lineWidth: Theme.border))
-        .accessibilityElement(children: .combine)
     }
 
+    /// Saves the tournament, or shows what is missing.
     private func submit() {
         guard isValid else {
             withAnimation { showErrors = true }
@@ -789,6 +867,7 @@ struct CreateTournamentView: View {
     }
 }
 
+/// Calendar to pick the day and time.
 struct TournamentDatePickerSheet: View {
     @Binding var date: Date
     @State private var draft: Date
@@ -808,7 +887,7 @@ struct TournamentDatePickerSheet: View {
 
                 DatePicker("Date", selection: $draft, in: Date.now..., displayedComponents: [.date, .hourAndMinute])
                     .datePickerStyle(.graphical)
-                    .tint(Theme.navy)
+                    .tint(Theme.action)
 
                 Button("Confirm") {
                     date = draft
@@ -854,6 +933,7 @@ struct ManageTournamentView: View {
         }
     }
 
+    /// Everything the host sees about one tournament.
     private func content(_ tournament: Tournament) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -864,7 +944,18 @@ struct ManageTournamentView: View {
                     TournamentStatusBadge(tournament: tournament)
                 }
 
-                TournamentCodeCard(tournament: tournament)
+                switch tournament.approval {
+                case .approved:
+                    TournamentCodeCard(tournament: tournament)
+                case .pending:
+                    approvalNote("Waiting for an admin", "Players can see and join it after an admin approves it.",
+                                 icon: "hourglass", fill: Theme.highlight)
+                case .rejected:
+                    approvalNote("Not approved", tournament.rejectionReason.isEmpty
+                                 ? "Edit it to send it to the admin again."
+                                 : "\(tournament.rejectionReason) Edit it to send it again.",
+                                 icon: "xmark.circle", fill: Theme.danger.opacity(0.18))
+                }
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(progressText(tournament))
@@ -893,7 +984,24 @@ struct ManageTournamentView: View {
                 viewModel.cancel(tournamentID)
             }
             .presentationDetents([.height(300)])
+            .presentationBackground(Theme.sheet)
         }
+    }
+
+    /// Tells the host that an admin still has to decide, or said no.
+    private func approvalNote(_ title: String, _ text: String, icon: String, fill: Color) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.bold())
+                Text(text).font(.caption)
+            }
+        } icon: {
+            Image(systemName: icon).font(.title3)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .pqCard(fill: fill)
+        .accessibilityElement(children: .combine)
     }
 
     private func progressText(_ tournament: Tournament) -> String {
@@ -905,6 +1013,7 @@ struct ManageTournamentView: View {
         }
     }
 
+    /// The scores, one tab per round and one for the total.
     private func scores(_ tournament: Tournament) -> some View {
         let tabs = Array(0...tournament.rounds.count)
         let round: Int? = selectedTab < tournament.rounds.count ? selectedTab : nil
@@ -923,12 +1032,13 @@ struct ManageTournamentView: View {
             } else {
                 ForEach(Array(ranking.enumerated()), id: \.element.player.id) { position, entry in
                     TournamentScoreRow(rank: position + 1, name: entry.player.name, points: entry.points,
-                                       isMe: entry.player.name == viewModel.myName)
+                                       isMe: viewModel.isMe(entry.player))
                 }
             }
         }
     }
 
+    /// The players who joined.
     private func playersPreview(_ tournament: Tournament) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Players").font(.headline)
@@ -954,10 +1064,14 @@ struct ManageTournamentView: View {
         }
     }
 
+    /// The host's buttons, which depend on the status.
     @ViewBuilder
     private func actions(_ tournament: Tournament) -> some View {
         VStack(spacing: 10) {
             switch tournament.status {
+            case _ where tournament.approval != .approved:
+                editAndCancel()
+
             case .draft:
                 Button("Publish") {
                     viewModel.publish(tournamentID)
@@ -1005,6 +1119,7 @@ struct ManageTournamentView: View {
         }
     }
 
+    /// Edit and Cancel, side by side.
     private func editAndCancel() -> some View {
         HStack(spacing: 12) {
             Button("Edit") { viewModel.path.append(.edit(tournamentID)) }
@@ -1017,6 +1132,7 @@ struct ManageTournamentView: View {
     }
 }
 
+/// Asks the host to confirm before cancelling.
 struct CancelTournamentSheet: View {
     let playerCount: Int
     var onConfirm: () -> Void
@@ -1080,6 +1196,7 @@ struct TournamentListView: View {
         }
     }
 
+    /// One tournament in the player's list.
     private func row(_ tournament: Tournament, index: Int) -> some View {
         HStack(spacing: 12) {
             Button {
@@ -1088,10 +1205,10 @@ struct TournamentListView: View {
                 HStack(spacing: 12) {
                     Image(systemName: "trophy.fill")
                         .font(.headline)
-                        .foregroundStyle(index.isMultiple(of: 2) ? Color.white : Theme.ink)
+                        .foregroundStyle(index.isMultiple(of: 2) ? Color.white : Theme.navy)
                         .frame(width: 36, height: 36)
-                        .background(index.isMultiple(of: 2) ? Theme.navy : Theme.cyan, in: .rect(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.ink, lineWidth: 1))
+                        .background(index.isMultiple(of: 2) ? Theme.action : Theme.cyan, in: .rect(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.outline, lineWidth: 1))
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tournament.name).font(.subheadline.bold())
@@ -1116,16 +1233,17 @@ struct TournamentListView: View {
         .pqCard()
     }
 
+    /// "Joined", "Full", a Join button or an arrow.
     @ViewBuilder
     private func trailing(_ tournament: Tournament) -> some View {
-        if tournament.isJoined(viewModel.myName) {
+        if viewModel.isJoined(tournament) {
             Text("Joined")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
                 .background(Theme.success, in: .capsule)
-                .overlay(Capsule().stroke(Theme.ink, lineWidth: 1))
+                .overlay(Capsule().stroke(Theme.outline, lineWidth: 1))
         } else if tournament.status != .upcoming {
             Image(systemName: "chevron.right")
                 .foregroundStyle(.secondary)
@@ -1145,10 +1263,10 @@ struct TournamentListView: View {
             } label: {
                 Text("Join")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color(.systemBackground))
+                    .foregroundStyle(Theme.onSelected)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 7)
-                    .background(Theme.ink, in: .capsule)
+                    .background(Theme.selected, in: .capsule)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Join \(tournament.name)")
@@ -1184,6 +1302,7 @@ struct TournamentDetailsView: View {
         .sheet(isPresented: $showRules) {
             ScoringRulesSheet()
                 .presentationDetents([.medium])
+                .presentationBackground(Theme.sheet)
         }
         .fullScreenCover(isPresented: $playing, onDismiss: {
             if openStandingsAfterGame {
@@ -1212,8 +1331,9 @@ struct TournamentDetailsView: View {
         }
     }
 
+    /// Everything a player sees about one tournament.
     private func content(_ tournament: Tournament) -> some View {
-        let joined = tournament.isJoined(viewModel.myName)
+        let joined = viewModel.isJoined(tournament)
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -1241,6 +1361,7 @@ struct TournamentDetailsView: View {
         }
     }
 
+    /// Host, date and number of players.
     private func infoCard(_ tournament: Tournament) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Hosted by \(tournament.hostName)", systemImage: "person.2")
@@ -1258,6 +1379,7 @@ struct TournamentDetailsView: View {
         .pqCard(fill: Theme.highlight)
     }
 
+    /// One round: played, open now or still to come.
     private func roundRow(_ tournament: Tournament, index: Int, round: TournamentRound) -> some View {
         let played = index < tournament.playedRounds
         let isCurrent = tournament.status == .live && index == tournament.playedRounds
@@ -1297,6 +1419,7 @@ struct TournamentDetailsView: View {
             .pqCard()
     }
 
+    /// The player's buttons, which depend on the status.
     @ViewBuilder
     private func buttons(_ tournament: Tournament, joined: Bool) -> some View {
         VStack(spacing: 10) {
@@ -1309,7 +1432,7 @@ struct TournamentDetailsView: View {
 
             case .upcoming, .live, .draft:
                 if joined {
-                    if tournament.status == .live && !tournament.hasPlayedCurrentRound(viewModel.myName) {
+                    if tournament.status == .live && !viewModel.hasPlayedCurrentRound(tournament) {
                         Button("Play Round \(tournament.currentRoundNumber)") { playing = true }
                             .buttonStyle(.gamePrimary)
                     } else if tournament.status == .live {
@@ -1382,6 +1505,7 @@ struct TournamentStandingsView: View {
         .gameNavBar("Standings")
     }
 
+    /// The ranking, one tab per played round and one for the total.
     private func content(_ tournament: Tournament) -> some View {
         let playedTabs = Array(0..<tournament.roundsWithScores) + [-1]
         let round: Int? = selectedTab >= 0 ? selectedTab : nil
@@ -1404,7 +1528,7 @@ struct TournamentStandingsView: View {
 
             ForEach(Array(ranking.enumerated()), id: \.element.player.id) { position, entry in
                 TournamentScoreRow(rank: position + 1, name: entry.player.name, points: entry.points,
-                                   isMe: entry.player.name == viewModel.myName, showAvatar: true)
+                                   isMe: viewModel.isMe(entry.player), showAvatar: true)
                     .gameListRow()
             }
         }
@@ -1432,6 +1556,7 @@ struct TournamentStandingsView: View {
         }
     }
 
+    /// One line that says what happens next.
     private func infoText(_ tournament: Tournament) -> String {
         switch tournament.status {
         case .live where viewModel.isOnline:
@@ -1470,6 +1595,7 @@ struct TournamentWinnersView: View {
         }
     }
 
+    /// The podium and the full ranking.
     private func content(_ tournament: Tournament) -> some View {
         let ranked = tournament.ranked
 
@@ -1479,7 +1605,7 @@ struct TournamentWinnersView: View {
 
             ForEach(Array(ranked.enumerated()), id: \.element.id) { position, player in
                 TournamentScoreRow(rank: position + 1, name: player.name, points: player.total,
-                                   isMe: player.name == viewModel.myName)
+                                   isMe: viewModel.isMe(player))
                     .gameListRow()
             }
         }
@@ -1502,72 +1628,26 @@ struct TournamentWinnersView: View {
     }
 
     private func champions(_ tournament: Tournament, ranked: [TournamentPlayer]) -> some View {
-        ZStack {
-            StarburstShape()
-                .fill(Theme.cyan)
-                .overlay(StarburstShape().stroke(Theme.ink, lineWidth: Theme.border))
-
-            VStack(spacing: 8) {
-                Text("CHAMPIONS!")
-                    .font(.system(size: 30, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black, radius: 0, x: 2, y: 2)
-
-                Text("Prize: \(tournament.prize)")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Theme.ink)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Theme.surface, in: .capsule)
-                    .overlay(Capsule().stroke(Theme.ink, lineWidth: 1))
-
-                HStack(alignment: .bottom, spacing: 0) {
-                    podiumColumn(rank: 2, height: 60, ranked: ranked)
-                    podiumColumn(rank: 1, height: 88, ranked: ranked)
-                    podiumColumn(rank: 3, height: 44, ranked: ranked)
-                }
-            }
-            .padding(.top, 8)
-        }
-        .frame(height: 360)
-        .scaleEffect(appeared ? 1 : 0.6)
-        .opacity(appeared ? 1 : 0)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(ranked.first.map { "Champion: \($0.name) with \($0.total) points" } ?? "No results")
-    }
-
-    private func podiumColumn(rank: Int, height: CGFloat, ranked: [TournamentPlayer]) -> some View {
-        let player: TournamentPlayer? = ranked.indices.contains(rank - 1) ? ranked[rank - 1] : nil
-
-        return VStack(spacing: 6) {
-            GameAvatar(name: player?.name ?? "?", size: 34)
-            Text("\(rank)")
-                .font(.title.bold())
-                .foregroundStyle(Theme.ink)
-                .frame(width: 72, height: height)
-                .background(rank == 1 ? Theme.highlight : Theme.surface)
-                .overlay(Rectangle().stroke(Theme.ink, lineWidth: Theme.border))
-            VStack(spacing: 0) {
-                Text(player?.name ?? "-").font(.caption.bold())
-                Text(player?.total.formatted() ?? "")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .foregroundStyle(Theme.ink)
-        }
-        .opacity(player == nil ? 0 : 1)
+        WinnerCard(title: "CHAMPIONS!", prize: tournament.prize,
+                   entries: ranked.map { .init(id: $0.id, name: $0.name, points: $0.total) })
+            .scaleEffect(appeared ? 1 : 0.6)
+            .opacity(appeared ? 1 : 0)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(ranked.first.map { "Champion: \($0.name) with \($0.total) points" } ?? "No results")
     }
 }
 
 // MARK: - Tournaments flow (connects all the tournament screens)
 
 struct TournamentsFlowView: View {
+    /// Players join tournaments; hosts create and run them.
     enum Mode { case player, host }
 
     let mode: Mode
     /// Tells the Rooms tab when the first screen is showing (to show its picker).
     var isAtRoot: Binding<Bool>?
     @State private var viewModel: TournamentsViewModel
+    @Environment(SessionStore.self) private var session: SessionStore?     // nil in previews
 
     init(mode: Mode, isAtRoot: Binding<Bool>? = nil) {
         self.mode = mode
@@ -1592,6 +1672,7 @@ struct TournamentsFlowView: View {
             }
         }
         .task { await viewModel.connect(hostOnly: mode == .host) }
+        .onChange(of: session?.user?.userRole, initial: true) { _, role in viewModel.isAdmin = role == .Admin }
         .onChange(of: viewModel.path) { _, path in
             isAtRoot?.wrappedValue = path.isEmpty
         }
@@ -1604,6 +1685,7 @@ struct TournamentsFlowView: View {
         }
     }
 
+    /// The screen for each route.
     @ViewBuilder
     private func destination(for route: TournamentRoute) -> some View {
         switch route {

@@ -9,7 +9,14 @@
 
 import SwiftUI
 
+/// What another screen (Home) wants to open in the Rooms tab.
+enum PlayHubRequest: Hashable {
+    case joinRoom, createRoom, myTournaments
+}
+
+/// The Rooms tab: a picker on top and the chosen part below.
 struct PlayHubView: View {
+    /// The parts of the tab.
     enum Part: String, CaseIterable, Identifiable {
         case rooms = "Rooms"
         case tournaments = "Tournaments"
@@ -19,11 +26,19 @@ struct PlayHubView: View {
 
     /// Challenge Hosts and Admins can create tournaments; players only join them.
     var canHost: Bool
+    /// Set by Home's buttons, and set back to nil here once it is open.
+    @Binding var request: PlayHubRequest?
+
+    init(canHost: Bool, request: Binding<PlayHubRequest?> = .constant(nil)) {
+        self.canHost = canHost
+        _request = request
+    }
 
     @State private var part: Part = .rooms
     @State private var roomsAtRoot = true
     @State private var tournamentsAtRoot = true
     @State private var hostingAtRoot = true
+    @State private var createRoom = false
 
     private var parts: [Part] { canHost ? Part.allCases : [.rooms, .tournaments] }
 
@@ -52,7 +67,7 @@ struct PlayHubView: View {
 
             // all parts stay alive, so switching never loses a lobby or a form
             ZStack {
-                RoomsFlowView(isAtRoot: $roomsAtRoot)
+                RoomsFlowView(isAtRoot: $roomsAtRoot, createRequested: $createRoom)
                     .opacity(part == .rooms ? 1 : 0)
                     .disabled(part != .rooms)      // hidden parts can't be tapped or take the keyboard
                 TournamentsFlowView(mode: .player, isAtRoot: $tournamentsAtRoot)
@@ -72,6 +87,12 @@ struct PlayHubView: View {
             // close the Join Room keyboard, it would stay open over the other parts
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
                                             to: nil, from: nil, for: nil)
+        }
+        .onChange(of: request, initial: true) {
+            guard let request else { return }
+            self.request = nil
+            part = request == .myTournaments && canHost ? .hosting : .rooms
+            createRoom = request == .createRoom
         }
         .onChange(of: canHost) { _, canHost in
             if !canHost && part == .hosting { part = .rooms }

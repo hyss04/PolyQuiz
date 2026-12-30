@@ -52,6 +52,7 @@ struct SubmittedQuiz: Identifiable, Hashable {
     }
 }
 
+/// What can go wrong, in words the creator understands.
 enum CreatorStoreError: LocalizedError {
     case notLoggedIn, noFirebase, imagesTooBig
 
@@ -80,7 +81,8 @@ enum CreatorQuizStore {
     // MARK: Creator
 
     /// Saves the quiz as Pending. Sending an old quiz again replaces the old version.
-    static func submit(_ draft: CreatorDraft) async throws {
+    /// `publishNow` is for admins: they review quizzes, so their own go live straight away.
+    static func submit(_ draft: CreatorDraft, publishNow: Bool = false) async throws {
         _ = try userID()                               // throws if nobody is logged in
         let me = try await GameFirebase.shared.signIn()      // gives my id and profile name
 
@@ -96,6 +98,17 @@ enum CreatorQuizStore {
         let saved = data, document = quizzes.document(draft.id)
         // shows an error instead of waiting forever when there is no connection
         try await withTimeout(seconds: 15) { try await document.setData(saved) }
+        if publishNow { try await publish(draft.id) }
+    }
+
+    /// Admins only (the Firestore rules check it).
+    static func publish(_ id: String) async throws {
+        let uid = try userID()
+        let document = quizzes.document(id)
+        try await withTimeout(seconds: 15) {
+            try await document.updateData(["status": CreatorQuizStatus.approved.rawValue,
+                                           "reviewedBy": uid, "reviewedAt": Timestamp(date: .now)])
+        }
     }
 
     static func unpublish(_ id: String) async throws {
@@ -202,7 +215,8 @@ enum CreatorQuizStore {
         }
     }
 
-    private static func quiz(from snapshot: DocumentSnapshot) -> SubmittedQuiz? {
+    /// A quiz from its Firestore document. Nil when the status is unknown.
+    static func quiz(from snapshot: DocumentSnapshot) -> SubmittedQuiz? {
         guard let data = snapshot.data(),
               let status = CreatorQuizStatus(rawValue: data["status"] as? String ?? "") else { return nil }
 
@@ -220,13 +234,17 @@ enum CreatorQuizStore {
                              category: data["category"] as? String ?? "",
                              difficulty: data["difficulty"] as? String ?? "",
                              secondsPerQuestion: max(5, data["secondsPerQuestion"] as? Int ?? 15),
-                             isAIGenerated: data["isAIGenerated"] as? Bool ?? false,
+                             // the AI Generator marks each question instead of the quiz
+                             isAIGenerated: data["isAIGenerated"] as? Bool
+                                ?? (data["questions"] as? [[String: Any]] ?? [])
+                                    .contains { $0["isAIGenerated"] as? Bool == true },
                              questions: questions,
                              creatorID: data["creatorID"] as? String ?? "",
                              creatorName: data["creatorName"] as? String ?? "",
                              status: status,
                              rejectionReason: data["rejectionReason"] as? String ?? "",
-                             submittedAt: (data["submittedAt"] as? Timestamp)?.dateValue() ?? .now,
+                             // the AI Generator saves the date as createdAt
+                             submittedAt: ((data["submittedAt"] ?? data["createdAt"]) as? Timestamp)?.dateValue() ?? .now,
                              reviewedAt: (data["reviewedAt"] as? Timestamp)?.dateValue())
     }
 }
@@ -235,6 +253,7 @@ enum CreatorQuizStore {
 
 @Observable
 final class CreatorQuizList {
+    /// A creator loads their own quizzes, an admin loads all of them.
     enum Scope { case mine, everyone }
 
     var quizzes: [SubmittedQuiz] = []
@@ -246,6 +265,7 @@ final class CreatorQuizList {
     /// The screens using this list now. It disconnects when the last one closes.
     @ObservationIgnored private var viewers: Set<String> = []
 
+    /// Starts listening. It counts who is watching, so two screens can share it.
     func start(_ scope: Scope, viewer: String) {
         viewers.insert(viewer)
         // previews have no Firebase, so the list just stays empty there
@@ -301,10 +321,11 @@ struct CreatorBadge: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
             .background(fill, in: .capsule)
-            .overlay(Capsule().stroke(Theme.ink, lineWidth: 1))
+            .overlay(Capsule().stroke(Theme.outline, lineWidth: 1))
     }
 }
 
+/// Coloured label with the quiz's status.
 struct CreatorStatusBadge: View {
     let status: CreatorQuizStatus
 
@@ -331,13 +352,14 @@ struct CreatorNoteField: View {
             .padding(12)
             .background(Theme.surface, in: .rect(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8)
-                .stroke(isError ? Theme.danger : Theme.ink, lineWidth: Theme.border))
+                .stroke(isError ? Theme.danger : Theme.outline, lineWidth: Theme.border))
     }
 }
 
 // MARK: - Sample for previews
 
 extension SubmittedQuiz {
+    /// Example quiz for the Xcode previews.
     static func sample(_ status: CreatorQuizStatus) -> SubmittedQuiz {
         SubmittedQuiz(
             id: "sample", title: "Bahrain History", category: "Bahrain", difficulty: "Medium",

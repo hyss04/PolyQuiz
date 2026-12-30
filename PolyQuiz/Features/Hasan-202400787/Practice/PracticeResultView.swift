@@ -7,19 +7,24 @@
 
 import SwiftUI
 
+/// Score, XP and the answers after a practice game.
 struct PracticeResultView: View {
     let result: PracticeResult
+    var quiz: PlayableQuiz?
     let onNextLevel: () -> Void
     let onBack: () -> Void
 
     @State private var expanded: Set<String> = []
+    @Environment(SessionStore.self) private var account: SessionStore?     // nil in previews
 
     init(
         result: PracticeResult,
+        quiz: PlayableQuiz? = nil,
         onNextLevel: @escaping () -> Void = {},
         onBack: @escaping () -> Void = {}
     ) {
         self.result = result
+        self.quiz = quiz
         self.onNextLevel = onNextLevel
         self.onBack = onBack
     }
@@ -52,6 +57,11 @@ struct PracticeResultView: View {
                         .buttonStyle(PQSecondaryButtonStyle())
                 }
                 .padding(.top, Theme.Spacing.sm)
+
+                if let quiz, !quiz.isReadyMade, quiz.creatorID != account?.user?.id {
+                    ReportQuizButton(quizID: quiz.id, title: quiz.title)
+                        .frame(maxWidth: .infinity)
+                }
             }
             .padding(Theme.Spacing.md)
         }
@@ -66,8 +76,8 @@ struct PracticeResultView: View {
         VStack(spacing: Theme.Spacing.xs) {
             Text("\(result.correct) / \(result.total)")
                 .font(.system(size: 56, weight: .heavy, design: .rounded))
-                .foregroundStyle(Theme.navy)
-            Text("\(result.category.rawValue) · \(result.difficulty.rawValue)\(result.timed ? " · Timed" : "")")
+                .foregroundStyle(Color.navyLink)
+            Text("\(quiz.map { "\($0.title) · " } ?? "")\(result.category.rawValue) · \(result.difficulty.rawValue)\(result.timed ? " · Timed" : "")")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -76,6 +86,7 @@ struct PracticeResultView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Correct answers as a bar.
     private var performanceCard: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             HStack {
@@ -92,6 +103,7 @@ struct PracticeResultView: View {
         .pqCard()
     }
 
+    /// One answer; a tap shows the explanation.
     private func reviewRow(number: Int, answer: PracticeResult.Answer) -> some View {
         let isOpen = expanded.contains(answer.id)
 
@@ -136,6 +148,7 @@ struct PracticeResultView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    ReportQuestionButton(question: answer.prompt)
                 }
                 .padding(.leading, 30)
             }

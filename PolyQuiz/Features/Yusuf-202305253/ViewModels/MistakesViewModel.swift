@@ -24,11 +24,13 @@ struct Mistake: Identifiable, Hashable {
 /// State of the Review my mistakes screen (MVVM).
 @Observable
 final class MistakesViewModel {
+    /// Mistakes still to fix, or all of them.
     enum Filter: String, CaseIterable {
         case toFix = "To fix"
         case all = "All"
     }
 
+    /// The mistakes of one category.
     struct CategorySection: Identifiable {
         let category: String
         let mistakes: [Mistake]

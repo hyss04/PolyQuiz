@@ -17,6 +17,7 @@ enum BadgeAction {
     case rooms
     case createQuiz
 
+    /// Text of the button.
     var title: String {
         switch self {
         case .dailyChallenge: return "Go to Daily Challenge"
@@ -26,22 +27,23 @@ enum BadgeAction {
         }
     }
 
-    /// Tab to switch to. Daily Challenge lives on Home; quiz creation is
-    /// reached from Profile until the Creator tab exists.
+    /// Tab to switch to. The Daily Challenge is in the Practice menu; quizzes are created from Home.
     var tab: AppTab {
         switch self {
         case .dailyChallenge: return .practice
         case .practice: return .practice
         case .rooms: return .rooms
-        case .createQuiz: return .profile
+        case .createQuiz: return .home
         }
     }
 }
 
+/// Rules for pinning, and the hints.
 enum BadgeRules {
     /// How many badges can be pinned to the profile at once.
     static let maxPinned = 3
 
+    /// Whether the badge can be pinned.
     enum PinState {
         case pinnable
         case pinned
@@ -55,10 +57,11 @@ enum BadgeRules {
         return pinnedIDs.count >= maxPinned ? .full : .pinnable
     }
 
+    /// What to do to unlock the badge.
     static func hint(for badge: Badge) -> String {
         switch badge.id {
         case "7streak", "dailyx7", "dailyx30": return "Keep your streak going to unlock it."
-        case "10wins", "firstwin": return "Win games to unlock it."
+        case "10wins", "firstwin": return "Finish first in a room to unlock it."
         case "100games": return "Every game you play counts toward it."
         case "top10": return "Climb the leaderboard to unlock it."
         case "perfect": return "Answer every question correctly in one session."
@@ -73,8 +76,8 @@ enum BadgeRules {
     static func action(for badge: Badge) -> BadgeAction? {
         switch badge.id {
         case "7streak", "dailyx7", "dailyx30": return .dailyChallenge
-        case "10wins", "firstwin", "100games", "perfect", "nightowl", "speedster": return .practice
-        case "top10", "tournament": return .rooms
+        case "100games", "perfect", "nightowl", "speedster": return .practice
+        case "10wins", "firstwin", "top10", "tournament": return .rooms   // Practice has no winner
         case "creator": return .createQuiz
         default: return nil
         }

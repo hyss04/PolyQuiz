@@ -11,8 +11,10 @@
 import Foundation
 import Observation
 
+/// One running game: the current question, the answers and the timer.
 @Observable
 final class PracticeSession {
+    /// Practice or the daily challenge.
     enum Mode {
         case practice
         case dailyChallenge
@@ -48,7 +50,7 @@ final class PracticeSession {
         self.difficulty = difficulty
         self.timed = timed
         // Shuffle each question's options so the answer isn't always in the same spot.
-        let shuffled = questions.map(Self.shuffledOptions)
+        let shuffled = questions.map { Self.shuffledOptions($0) }
         self.questions = shuffled
         self.timeRemaining = shuffled.first?.timeLimitSeconds ?? 0
         self.deadline = Date().addingTimeInterval(Double(timeRemaining))
@@ -138,6 +140,7 @@ final class PracticeSession {
         revision += 1
     }
 
+    /// Works out the score, the XP and the next level.
     private func makeResult() -> PracticeResult {
         let correct = correctCount
         let fraction = records.isEmpty ? 0 : Double(correct) / Double(records.count)

@@ -9,8 +9,10 @@
 import Foundation
 import Observation
 
+/// Search and filters of All Games.
 @Observable
 final class HistoryViewModel {
+    /// The outcome chips.
     enum Outcome: String, CaseIterable, Identifiable {
         case all = "All"
         case wins = "Wins"

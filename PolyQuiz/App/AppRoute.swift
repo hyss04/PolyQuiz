@@ -7,8 +7,12 @@
 
 import Foundation
 
+/// The screens Practice can open.
 enum PracticeRoute: Hashable {
     case session(category: QuizCategory, difficulty: QuestionDifficulty, timed: Bool)
-    case result(PracticeResult)
+    /// The quizzes made by Quiz Creators, and one of them being played.
+    case quizzes
+    case quiz(PlayableQuiz, timed: Bool)
+    case result(PracticeResult, quiz: PlayableQuiz?)
     case daily, levelXP, badges
 }

@@ -10,6 +10,7 @@
 
 import SwiftUI
 
+/// Plays today's questions, then shows the result.
 struct DailyChallengeRunScreen: View {
     @Environment(AppSessionStore.self) private var session
     @Environment(SessionStore.self) private var account
@@ -44,6 +45,7 @@ struct DailyChallengeRunScreen: View {
         .task { start() }
     }
 
+    /// Loads today's questions once.
     private func start() {
         guard practice == nil, outcome == nil else { return }
 

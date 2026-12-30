@@ -1,11 +1,13 @@
 import Foundation
 import FirebaseFirestore
 
+/// Everything the ranking needs from Firestore.
 struct LeaderboardData {
     var players: [LeaderboardPlayer]
     var friendIDs: Set<String>
 }
 
+/// Loads the players. A protocol, so tests can use a fake one.
 protocol PolyLeaderboardServicing {
     func load(for userID: String) async throws -> LeaderboardData
     func setFriend(_ friendID: String, isFriend: Bool, for userID: String) async throws
@@ -15,6 +17,7 @@ protocol PolyLeaderboardServicing {
 final class FirestoreLeaderboardService: PolyLeaderboardServicing {
     private let users = Firestore.firestore().collection("users")
 
+    /// Saves my own points first, then reads every player.
     func load(for userID: String) async throws -> LeaderboardData {
         // The player's own points first, so games saved before this feature count too.
         if let results = try? await ProfileService().loadResults(for: userID) {
@@ -25,6 +28,8 @@ final class FirestoreLeaderboardService: PolyLeaderboardServicing {
         let players = snapshot.documents.compactMap { document -> LeaderboardPlayer? in
             // Guests who never signed up have no name.
             guard let name = document.get("name") as? String, !name.isEmpty else { return nil }
+            // Banned accounts are not ranked.
+            guard document.get("isSuspended") as? Bool != true else { return nil }
             return LeaderboardPlayer(id: document.documentID, name: name,
                                      score: Self.decode(document.get("leaderboard")),
                                      stats: Self.decode(document.get("publicStats")))

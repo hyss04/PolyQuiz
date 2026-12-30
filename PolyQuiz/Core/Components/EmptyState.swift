@@ -7,6 +7,7 @@
 
 import SwiftUI
 
+/// Icon, title and text for a screen with nothing to show.
 struct EmptyStateView: View {
     let icon: String
     let title: String

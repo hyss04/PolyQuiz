@@ -7,9 +7,10 @@
 
 import SwiftUI
 
+/// Bar that fills from 0 to 1.
 struct ProgressBar: View {
     var value: Double
-    var fill: Color = Theme.navy
+    var fill: Color = Theme.action
 
     var body: some View {
         GeometryReader { geo in
@@ -19,7 +20,7 @@ struct ProgressBar: View {
                     .fill(fill)
                     .frame(width: geo.size.width * min(max(value, 0), 1))
             }
-            .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+            .overlay(Capsule().stroke(Theme.outline, lineWidth: Theme.border))
         }
         .frame(height: 10)
         .accessibilityElement()

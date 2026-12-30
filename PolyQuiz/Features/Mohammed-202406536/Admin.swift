@@ -10,15 +10,20 @@ import SwiftUI
 // MARK: - Review Dashboard
 
 struct ReviewDashboardView: View {
+    /// The quizzes to show.
     enum Filter: Hashable, CaseIterable { case pending, approved, rejected }
 
     var pendingCount = 0
     var onLogout: () -> Void = {}
-    var onReports: () -> Void = {}
 
     @State private var filter: Filter = .pending
     @State private var model = CreatorQuizList()
     @State private var opened: SubmittedQuiz?
+    @State private var tournaments = AdminTournamentsModel()
+    @State private var accounts = AdminAccountsModel()
+    @State private var quizReports = ReportListModel(.quiz)
+    @State private var questionReports = ReportListModel(.question)
+    @State private var userReports = ReportListModel(.user)
 
     private var shown: [SubmittedQuiz] {
         switch filter {
@@ -59,9 +64,16 @@ struct ReviewDashboardView: View {
                     }
                 }
 
-                HStack(spacing: 12) {
-                    NavigationLink("Reports") { ReportsView() }
-                    NavigationLink("Accounts") { AdminAccountsView() }
+                VStack(spacing: 12) {
+                    HStack(spacing: 12) {
+                        NavigationLink(title("Reports", quizReports.open.count + questionReports.open.count)) {
+                            ReportsView()
+                        }
+                        NavigationLink(title("Accounts", accounts.requestCount + userReports.open.count)) {
+                            AdminAccountsView()
+                        }
+                    }
+                    NavigationLink(title("Tournament requests", tournaments.waiting.count)) { AdminTournamentsView() }
                 }
                 .buttonStyle(.gameSecondary)
                 .padding(.top, 8)
@@ -79,8 +91,23 @@ struct ReviewDashboardView: View {
                     .tint(.white)
             }
         }
-        .onAppear { model.start(.everyone, viewer: "dashboard") }
-        .onDisappear { model.stop(viewer: "dashboard") }
+        .onAppear {
+            model.start(.everyone, viewer: "dashboard")
+            accounts.start(viewer: "dashboard")
+            tournaments.start()
+            [quizReports, questionReports, userReports].forEach { $0.start() }
+        }
+        .onDisappear {
+            model.stop(viewer: "dashboard")
+            accounts.stop(viewer: "dashboard")
+            tournaments.stop()
+            [quizReports, questionReports, userReports].forEach { $0.stop() }
+        }
+    }
+
+    /// "Accounts (2)" when 2 things are waiting for the admin.
+    private func title(_ name: String, _ count: Int) -> String {
+        count == 0 ? name : "\(name) (\(count))"
     }
 
     private func filterTitle(_ filter: Filter) -> String {
@@ -91,6 +118,7 @@ struct ReviewDashboardView: View {
         }
     }
 
+    /// One quiz in the list; opens the review.
     private func row(_ quiz: SubmittedQuiz) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
@@ -107,7 +135,7 @@ struct ReviewDashboardView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
                 .background(Theme.surface, in: .capsule)
-                .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+                .overlay(Capsule().stroke(Theme.outline, lineWidth: Theme.border))
         }
         .foregroundStyle(Theme.ink)
         .padding(12)
@@ -115,6 +143,7 @@ struct ReviewDashboardView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Shown when no quiz has the chosen status.
     private var emptyState: some View {
         VStack(spacing: 10) {
             Image(systemName: "checkmark")
@@ -122,8 +151,8 @@ struct ReviewDashboardView: View {
                 .foregroundStyle(Theme.success)
                 .frame(width: 110, height: 110)
                 .background(Theme.highlight, in: .circle)
-                .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
-                .background(Circle().fill(Theme.ink).offset(x: 3, y: 4))
+                .overlay(Circle().stroke(Theme.outline, lineWidth: Theme.border))
+                .background(Circle().fill(Theme.shadow).offset(x: 3, y: 4))
                 .padding(.bottom, 16)
 
             Text("All caught up")
@@ -207,12 +236,13 @@ struct QuizReviewView: View {
                 }
             }
             .presentationDetents([.large])
+            .presentationBackground(Theme.sheet)
         }
         .sheet(isPresented: $showReject) {
-            rejectSheet.presentationDetents([.height(280)])
+            rejectSheet.presentationDetents([.height(280)]).presentationBackground(Theme.sheet)
         }
         .sheet(isPresented: $showSendBack) {
-            sendBackSheet.presentationDetents([.height(400), .large])
+            sendBackSheet.presentationDetents([.height(400), .large]).presentationBackground(Theme.sheet)
         }
     }
 
@@ -274,6 +304,7 @@ struct QuizReviewView: View {
         .joined(separator: "   ")
     }
 
+    /// One rounded button of the filter.
     private func pill(_ title: String, fill: Color, textColor: Color, isSelected: Bool,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -283,7 +314,7 @@ struct QuizReviewView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 6)
                 .background(fill, in: .capsule)
-                .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+                .overlay(Capsule().stroke(Theme.outline, lineWidth: Theme.border))
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)
@@ -308,6 +339,7 @@ struct QuizReviewView: View {
         .disabled(isSaving || isDone)
     }
 
+    /// Approve, Edit and Reject.
     private var buttons: some View {
         VStack(spacing: 10) {
             HStack(spacing: 12) {
@@ -353,6 +385,7 @@ struct QuizReviewView: View {
         showReject = true
     }
 
+    /// Saves the decision and closes the sheet.
     private func decide(_ status: CreatorQuizStatus, reason: String) {
         showReject = false
         showSendBack = false
@@ -395,6 +428,7 @@ struct QuizReviewView: View {
         .presentationDragIndicator(.visible)
     }
 
+    /// Sheet where the admin writes what must change.
     private var sendBackSheet: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Send back to creator")

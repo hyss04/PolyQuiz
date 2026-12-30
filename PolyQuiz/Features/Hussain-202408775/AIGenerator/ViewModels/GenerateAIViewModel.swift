@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 
+/// Logic of the "Generate with AI" screen.
 @MainActor
 final class PolyAIGeneratorViewModel: ObservableObject {
     @Published var topic: String = ""
@@ -38,6 +39,7 @@ final class PolyAIGeneratorViewModel: ObservableObject {
         questions.filter(\.isSelected).count
     }
 
+    /// Checks the form, then asks the AI for the questions.
     func generate() {
         guard !trimmedTopic.isEmpty else {
             validationMessage = "Enter a topic to continue"
@@ -91,6 +93,7 @@ final class PolyAIGeneratorViewModel: ObservableObject {
         pendingDeleteQuestion = nil
     }
 
+    /// Replaces one question with a new one.
     func regenerateSingleQuestion(id: UUID) async {
         guard regeneratingQuestionID == nil else { return }
         regeneratingQuestionID = id
@@ -114,7 +117,7 @@ final class PolyAIGeneratorViewModel: ObservableObject {
     }
 
     /// Sends the selected questions to the admin as one quiz.
-    func submitSelected(creatorId: String, creatorName: String) async {
+    func submitSelected(creatorId: String, creatorName: String, isAdmin: Bool) async {
         guard !isSaving, selectedCount > 0 else { return }
         isSaving = true
         defer { isSaving = false }
@@ -130,8 +133,10 @@ final class PolyAIGeneratorViewModel: ObservableObject {
                              isAIGenerated: $0.isAIGenerated)
             })
         do {
-            try await submission.submit(quiz)
-            savedMessage = "\(quiz.questions.count) questions were sent to the admin for review."
+            try await submission.submit(quiz, publishNow: isAdmin)
+            savedMessage = isAdmin
+                ? "\(quiz.questions.count) questions were published. Players can choose the quiz in Practice, Rooms and Tournaments."
+                : "\(quiz.questions.count) questions were sent to the admin for review. Once approved, the quiz can be chosen in Practice, Rooms and Tournaments."
         } catch {
             print("Quiz submission failed: \(error)")
             errorMessage = "The quiz wasn't saved. Check your connection and that your account can create quizzes."

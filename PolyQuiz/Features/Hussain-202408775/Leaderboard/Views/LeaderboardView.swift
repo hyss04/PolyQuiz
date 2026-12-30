@@ -1,13 +1,14 @@
 import SwiftUI
 import Combine
 
+/// The Ranks tab.
 struct PolyLeaderboardView: View {
     @StateObject private var viewModel = PolyLeaderboardViewModel()
     @Environment(SessionStore.self) private var session
     @State private var showInfo = false
 
     private let cyan = Theme.cyan
-    private let navy = Theme.navy
+    private let navy = Theme.action
 
     var body: some View {
         NavigationStack {
@@ -98,6 +99,7 @@ struct PolyLeaderboardView: View {
         ["Refreshes daily at 12 AM", viewModel.period.resetText()].compactMap(\.self).joined(separator: " · ")
     }
 
+    /// Global, Friends or Category.
     private var scopePicker: some View {
         HStack(spacing: 8) {
             ForEach(LeaderboardScope.allCases) { item in
@@ -109,15 +111,16 @@ struct PolyLeaderboardView: View {
                         .font(.subheadline.weight(.bold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(active ? Theme.ink : Theme.surface)
-                        .foregroundStyle(active ? Theme.background : Theme.ink)
+                        .background(active ? Theme.selected : Theme.surface)
+                        .foregroundStyle(active ? Theme.onSelected : Theme.ink)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.ink, lineWidth: 1.8))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.outline, lineWidth: 1.8))
                 }
             }
         }
     }
 
+    /// This week, this month or all time.
     private var periodPicker: some View {
         HStack(spacing: 8) {
             ForEach(LeaderboardPeriod.allCases) { p in
@@ -132,12 +135,13 @@ struct PolyLeaderboardView: View {
                         .background(active ? cyan.opacity(0.35) : Theme.surface)
                         .foregroundStyle(Theme.ink)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.ink, lineWidth: 1.5))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.outline, lineWidth: 1.5))
                 }
             }
         }
     }
 
+    /// The categories, shown only for the Category ranking.
     private var categoryStrip: some View {
         VStack(alignment: .leading, spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
@@ -153,13 +157,14 @@ struct PolyLeaderboardView: View {
                         .background(selected ? navy : Theme.surface)
                         .foregroundStyle(selected ? .white : Theme.ink)
                         .clipShape(Capsule())
-                        .overlay(Capsule().stroke(Theme.ink, lineWidth: 1.5))
+                        .overlay(Capsule().stroke(Theme.outline, lineWidth: 1.5))
                     }
                 }
             }
         }
     }
 
+    /// Search for a player.
     private var searchBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -173,9 +178,10 @@ struct PolyLeaderboardView: View {
         .padding(10)
         .background(Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.ink, lineWidth: 1.5))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.outline, lineWidth: 1.5))
     }
 
+    /// Loading, error, empty, or the podium and the list.
     @ViewBuilder
     private var contentBody: some View {
         switch viewModel.state {
@@ -233,6 +239,7 @@ struct PolyLeaderboardView: View {
         .padding(.vertical, 6)
     }
 
+    /// One place on the podium, empty when there are not enough players.
     @ViewBuilder
     private func podiumPlace(_ index: Int, in topThree: [PolyRankEntry], height: CGFloat, fill: Color) -> some View {
         if topThree.indices.contains(index) {
@@ -245,6 +252,7 @@ struct PolyLeaderboardView: View {
         }
     }
 
+    /// The player's letter, name, points and step.
     private func podiumColumn(entry: PolyRankEntry, height: CGFloat, fill: Color) -> some View {
         VStack(spacing: 6) {
             Text(String(entry.name.prefix(1)))
@@ -252,7 +260,7 @@ struct PolyLeaderboardView: View {
                 .frame(width: 36, height: 36)
                 .background(Theme.surface)
                 .clipShape(Circle())
-                .overlay(Circle().stroke(Theme.ink, lineWidth: 1.8))
+                .overlay(Circle().stroke(Theme.outline, lineWidth: 1.8))
 
             Text(entry.isCurrentUser ? "\(entry.name) (You)" : entry.name)
                 .font(.caption.bold())
@@ -262,15 +270,16 @@ struct PolyLeaderboardView: View {
                 Text("#\(entry.rank)").font(.headline.bold())
                 Text("\(entry.points) pts").font(.caption2)
             }
-            .foregroundStyle(fill == cyan ? Color.black : Theme.ink)
+            .foregroundStyle(fill == cyan ? Theme.navy : Theme.ink)
             .frame(maxWidth: .infinity)
             .frame(height: height)
             .background(fill)
             .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.ink, lineWidth: 1.8))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.outline, lineWidth: 1.8))
         }
     }
 
+    /// Shows who is in the lead.
     private func championOverlay(_ champion: PolyRankEntry) -> some View {
         ZStack {
             Color.black.opacity(0.45).ignoresSafeArea()
@@ -297,7 +306,7 @@ struct PolyLeaderboardView: View {
             .padding(20)
             .background(Theme.surface)
             .clipShape(RoundedRectangle(cornerRadius: 20))
-            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Theme.ink, lineWidth: 2))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Theme.outline, lineWidth: 2))
             .padding(24)
         }
     }

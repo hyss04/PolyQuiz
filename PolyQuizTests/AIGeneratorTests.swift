@@ -14,7 +14,8 @@ struct AIGeneratorTests {
 
     private final class FakeSubmission: PolyQuizSubmitting {
         var saved: [Quiz] = []
-        func submit(_ quiz: Quiz) async throws { saved.append(quiz) }
+        var published = false
+        func submit(_ quiz: Quiz, publishNow: Bool) async throws { saved.append(quiz); published = publishNow }
     }
 
     private func question(_ prompt: String, selected: Bool = true) -> PolyGeneratedQuestion {
@@ -51,13 +52,23 @@ struct AIGeneratorTests {
         model.topic = " Pearls "
         model.category = "Bahrain"
         model.questions = [question("A"), question("B", selected: false)]
-        await model.submitSelected(creatorId: "u1", creatorName: "Sara")
+        await model.submitSelected(creatorId: "u1", creatorName: "Sara", isAdmin: false)
+        #expect(!submission.published)
         let quiz = submission.saved.first
         #expect(quiz?.title == "Pearls")
         #expect(quiz?.status == .pending)
         #expect(quiz?.creatorId == "u1")
         #expect(quiz?.questions.map(\.prompt) == ["A"])
         #expect(quiz?.questions.first?.isAIGenerated == true)
+    }
+
+    @Test func anAdminsQuizIsPublishedAtOnce() async {
+        let submission = FakeSubmission()
+        let model = PolyAIGeneratorViewModel(service: FakeGenerator(), submission: submission)
+        model.questions = [question("A")]
+        await model.submitSelected(creatorId: "admin", creatorName: "Admin", isAdmin: true)
+        #expect(submission.published)
+        #expect(model.savedMessage?.contains("published") == true)
     }
 
     @Test func regenerateReplacesOneQuestion() async {

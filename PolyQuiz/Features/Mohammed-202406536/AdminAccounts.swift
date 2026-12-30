@@ -2,22 +2,23 @@
 //  AdminAccounts.swift
 //  PolyQuiz
 //
-//  Accounts screen for admins: approve new accounts and handle reported players.
+//  Accounts screen for admins: approve new accounts, handle reported players, ban and unban.
 //
-//  A suspended account has status "pending" and isSuspended = true on users/{uid}. The app already
-//  stops pending accounts at the waiting screen, and the Firestore rules stop them from leaving it.
-//  A removed account is the same, plus isRemoved = true, which hides it here. An app can't delete anothers
+//  A banned account has status "pending" and isSuspended = true on users/{uid}. ContentView shows it
+//  AccountBannedView instead of the app, and the Firestore rules stop it from changing its own document.
+//  A removed account is the same, plus isRemoved = true, which hides it here. An app can't delete another
 //  person's login: that is done in the Firebase console (Authentication > Users).
 //
 
 import SwiftUI
 import FirebaseFirestore
 
+/// All accounts, live from Firestore, and what an admin can do with them.
 @Observable
 final class AdminAccountsModel {
     private(set) var users: [User] = []
-    /// Suspended user id → the status to give back later.
-    private(set) var suspended: [String: String] = [:]
+    /// Banned user id → the status to give back later.
+    private(set) var banned: [String: String] = [:]
     private(set) var isLoading = false
     private(set) var savingID: String?
     var errorMessage: String?
@@ -28,9 +29,43 @@ final class AdminAccountsModel {
     @ObservationIgnored private var viewers: Set<String> = []
 
     var waiting: [User] {
-        users.filter { $0.status == .pending && suspended[$0.id] == nil }.sorted { $0.createdAt < $1.createdAt }
+        users.filter { $0.status == .pending && banned[$0.id] == nil }.sorted { $0.createdAt < $1.createdAt }
     }
 
+    /// Users who asked for a bigger role in Settings and keep playing while they wait.
+    var roleRequests: [User] { Self.roleRequests(in: users.filter { banned[$0.id] == nil }) }
+
+    /// Guests never chose a name. They get the one other players see in rooms, like "Player 0E7V".
+    /// Only for this list: the name is not saved.
+    static func named(_ user: User) -> User {
+        guard user.name.isEmpty else { return user }
+        var guest = user
+        guest.name = "Player \(user.id.prefix(4))"
+        return guest
+    }
+
+    var bannedUsers: [User] { users.filter { banned[$0.id] != nil } }
+
+    func users(matching search: String) -> [User] { Self.users(users, matching: search) }
+
+    static func users(_ users: [User], matching search: String) -> [User] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return users }
+        return users.filter {
+            $0.name.localizedCaseInsensitiveContains(query) || $0.email.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    static func roleRequests(in users: [User]) -> [User] {
+        users.filter { user in
+            guard let role = user.requestedRole else { return false }
+            return user.status == .approved && role > user.userRole
+        }
+    }
+
+    var requestCount: Int { waiting.count + roleRequests.count }
+
+    /// Starts listening. Two screens share this model, so it counts who is watching.
     func start(viewer: String) {
         viewers.insert(viewer)
         guard GameFirebase.isAvailable, listener == nil else { return }
@@ -40,14 +75,15 @@ final class AdminAccountsModel {
             guard let self else { return }
             self.isLoading = false
             if let snapshot {
-                var suspended: [String: String] = [:]
+                var banned: [String: String] = [:]
                 for document in snapshot.documents where document.get("isSuspended") as? Bool == true {
-                    suspended[document.documentID] = document.get("statusBeforeSuspension") as? String ?? "approved"
+                    banned[document.documentID] = document.get("statusBeforeSuspension") as? String ?? "approved"
                 }
-                self.suspended = suspended
+                self.banned = banned
                 self.users = snapshot.documents
                     .filter { $0.get("isRemoved") as? Bool != true }
                     .compactMap { try? $0.data(as: User.self) }
+                    .map { Self.named($0) }
                     .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             } else if let error {
                 self.errorMessage = error.localizedDescription
@@ -66,7 +102,8 @@ final class AdminAccountsModel {
         listener = nil
     }
 
-    func suspend(_ user: User) async -> Bool {
+    /// Blocks the account and remembers its status. Returns false if it could not be saved.
+    func ban(_ user: User) async -> Bool {
         savingID = user.id
         defer { savingID = nil }
         do {
@@ -78,7 +115,8 @@ final class AdminAccountsModel {
             let fields: [String: Any] = ["status": pending, "isSuspended": true, "statusBeforeSuspension": before]
             let document = Firestore.firestore().collection("users").document(user.id)
             try await withTimeout(seconds: 10) { try await document.updateData(fields) }
-            banner = GameBanner(title: "\(user.name) was suspended")
+            banner = GameBanner(title: "\(user.name) was banned",
+                                message: "They can't use PolyQuiz until an admin unbans them.")
             return true
         } catch {
             banner = GameBanner(title: "Could not save", message: error.localizedDescription, style: .error)
@@ -86,21 +124,23 @@ final class AdminAccountsModel {
         }
     }
 
-    func unsuspend(_ user: User) async {
+    /// Gives the account its old status back.
+    func unban(_ user: User) async {
         savingID = user.id
         defer { savingID = nil }
         do {
-            let fields: [String: Any] = ["status": suspended[user.id] ?? "approved",
+            let fields: [String: Any] = ["status": banned[user.id] ?? "approved",
                                          "isSuspended": false,
                                          "statusBeforeSuspension": FieldValue.delete()]
             let document = Firestore.firestore().collection("users").document(user.id)
             try await withTimeout(seconds: 10) { try await document.updateData(fields) }
-            banner = GameBanner(title: "\(user.name) can use PolyQuiz again")
+            banner = GameBanner(title: "\(user.name) was unbanned", message: "They can use PolyQuiz again.")
         } catch {
             banner = GameBanner(title: "Could not save", message: error.localizedDescription, style: .error)
         }
     }
 
+    /// Sets the new role, which also answers a waiting request, and tells the user.
     func changeRole(of user: User, to role: UserRole) async {
         savingID = user.id
         defer { savingID = nil }
@@ -108,17 +148,42 @@ final class AdminAccountsModel {
             var changed = user
             changed.userRole = role
             let encoded = try Firestore.Encoder().encode(changed)
-            let fields = encoded.filter { $0.key == "userRole" }
+            var fields = encoded.filter { $0.key == "userRole" }
+            fields["requestedRole"] = FieldValue.delete()       // a waiting request is answered by this
+            let changes = fields
             let document = Firestore.firestore().collection("users").document(user.id)
-            try await withTimeout(seconds: 10) { try await document.updateData(fields) }
+            try await withTimeout(seconds: 10) { try await document.updateData(changes) }
         } catch {
             banner = GameBanner(title: "Could not save", message: error.localizedDescription, style: .error)
             return
         }
-        banner = GameBanner(title: "\(user.name) is now a \(role.title)",
-                            message: "They need to log in again to see the change.")
+        banner = GameBanner(title: "\(user.name) is now \(role == .Admin ? "an" : "a") \(role.title)",
+                            message: "Their app changes by itself.")
         try? await CreatorQuizStore.notify(user.id, kind: .general, title: "Your role changed",
-                                           message: "You are now a \(role.title). Log in again to use it.")
+                                           message: "You are now \(role == .Admin ? "an" : "a") \(role.title).")
+    }
+
+    /// Answers a role request from Settings. Approve gives the role, Reject only removes the request.
+    func decideRole(_ user: User, approve: Bool) async {
+        guard let role = user.requestedRole else { return }
+        if approve {
+            await changeRole(of: user, to: role)
+            return
+        }
+        savingID = user.id
+        defer { savingID = nil }
+        do {
+            let document = Firestore.firestore().collection("users").document(user.id)
+            try await withTimeout(seconds: 10) {
+                try await document.updateData(["requestedRole": FieldValue.delete()])
+            }
+        } catch {
+            banner = GameBanner(title: "Could not save", message: error.localizedDescription, style: .error)
+            return
+        }
+        banner = GameBanner(title: "\(user.name)'s request was not approved")
+        try? await CreatorQuizStore.notify(user.id, kind: .general, title: "Request not approved",
+                                           message: "Your \(role.title) request was not approved. You can ask again in Settings.")
     }
 
     /// Locks the account for good and hides it from this list.
@@ -161,7 +226,7 @@ final class AdminAccountsModel {
         }
 
         banner = GameBanner(title: approve ? "\(user.name) was approved" : "\(user.name) was not approved",
-                            message: approve ? "They need to log in again to see the change."
+                            message: approve ? "Their app opens by itself."
                                              : "They can still use the app as a Player.")
         try? await CreatorQuizStore.notify(
             user.id, kind: .general,
@@ -171,13 +236,16 @@ final class AdminAccountsModel {
     }
 }
 
+/// Admin list of accounts: role requests, all users and banned users.
 struct AdminAccountsView: View {
-    enum Part: Hashable, CaseIterable { case approvals, users }
+    /// The three tabs of the screen.
+    enum Part: Hashable, CaseIterable { case approvals, users, banned }
 
     @State private var part: Part = .approvals
+    @State private var search = ""
     @State private var model = AdminAccountsModel()
     @State private var reports = ReportListModel(.user)
-    @State private var suspending: ReportGroup?
+    @State private var banning: ReportGroup?
     @State private var openedID: String?         // the account page that is open
     @Environment(SessionStore.self) private var session: SessionStore?     // nil in previews
 
@@ -185,7 +253,11 @@ struct AdminAccountsView: View {
         ScrollView {
             VStack(spacing: 14) {
                 GameSegmented(options: Part.allCases, selection: $part) { item in
-                    item == .approvals ? "Approvals (\(model.waiting.count))" : "Users"
+                    switch item {
+                    case .approvals: "Requests (\(model.requestCount))"
+                    case .users:     "Users"
+                    case .banned:    "Banned (\(model.bannedUsers.count))"
+                    }
                 }
 
                 if let message = model.errorMessage {
@@ -193,16 +265,20 @@ struct AdminAccountsView: View {
                 } else if model.isLoading {
                     ProgressView().padding(.vertical, 40)
                 } else if part == .approvals {
-                    if model.waiting.isEmpty {
-                        Text("No accounts are waiting")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .padding(.vertical, 40)
+                    if model.requestCount == 0 {
+                        emptyText("No requests are waiting")
                     }
                     ForEach(model.waiting, id: \.id) { approvalCard($0) }
+                    ForEach(model.roleRequests, id: \.id) { roleCard($0) }
                     reportedUsers
+                } else if part == .users {
+                    searchField
+                    let shown = model.users(matching: search)
+                    if shown.isEmpty { emptyText("No accounts match your search") }
+                    ForEach(shown, id: \.id) { userCard($0) }
                 } else {
-                    ForEach(model.users, id: \.id) { userCard($0) }
+                    if model.bannedUsers.isEmpty { emptyText("No banned accounts") }
+                    ForEach(model.bannedUsers, id: \.id) { bannedCard($0) }
                 }
             }
             .padding()
@@ -220,13 +296,13 @@ struct AdminAccountsView: View {
             reports.stop()
         }
         .navigationDestination(item: $openedID) { AdminAccountDetailView(model: model, userID: $0) }
-        .alert("Suspend this player?",
-               isPresented: Binding(get: { suspending != nil }, set: { if !$0 { suspending = nil } }),
-               presenting: suspending) { group in
-            Button("Suspend", role: .destructive) { suspend(group) }
+        .alert("Ban this player?",
+               isPresented: Binding(get: { banning != nil }, set: { if !$0 { banning = nil } }),
+               presenting: banning) { group in
+            Button("Ban", role: .destructive) { ban(group) }
             Button("Cancel", role: .cancel) {}
         } message: { group in
-            Text("\(group.title) can't use PolyQuiz until an admin ends the suspension in Users.")
+            Text("\(group.title) can't use PolyQuiz until an admin unbans the account.")
         }
     }
 
@@ -250,10 +326,11 @@ struct AdminAccountsView: View {
         ForEach(reports.open) { reportCard($0) }
     }
 
+    /// A reported player with Dismiss and Ban.
     private func reportCard(_ group: ReportGroup) -> some View {
         let user = model.users.first { $0.id == group.targetID }
-        // not for deleted accounts, already suspended ones, or the admin's own account
-        let canSuspend = user != nil && model.suspended[group.targetID] == nil
+        // not for deleted accounts, already banned ones, or the admin's own account
+        let canBan = user != nil && model.banned[group.targetID] == nil
             && group.targetID != session?.user?.id
 
         return VStack(alignment: .leading, spacing: 8) {
@@ -262,8 +339,8 @@ struct AdminAccountsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             HStack(spacing: 8) {
-                if canSuspend {
-                    AdminPill(title: "Suspend", fill: Theme.danger, textColor: .white) { suspending = group }
+                if canBan {
+                    AdminPill(title: "Ban", fill: Theme.danger, textColor: .white) { banning = group }
                 }
                 AdminPill(title: "Dismiss") { resolve(group, "Dismissed") }
             }
@@ -275,13 +352,14 @@ struct AdminAccountsView: View {
         .pqCard()
     }
 
-    private func suspend(_ group: ReportGroup) {
+    private func ban(_ group: ReportGroup) {
         guard let user = model.users.first(where: { $0.id == group.targetID }) else { return }
         Task {
-            if await model.suspend(user) { resolve(group, "Suspended") }
+            if await model.ban(user) { resolve(group, "Banned") }
         }
     }
 
+    /// Closes every report about this player.
     private func resolve(_ group: ReportGroup, _ resolution: String) {
         Task {
             do {
@@ -323,6 +401,72 @@ struct AdminAccountsView: View {
         .pqCard()
     }
 
+    /// "Player → Quiz Creator", asked for in Settings.
+    private func roleCard(_ user: User) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(user.name).font(.subheadline.bold())
+            HStack(spacing: 6) {
+                CreatorBadge(text: user.userRole.title)
+                Image(systemName: "arrow.right").font(.caption).accessibilityLabel("wants to be a")
+                CreatorBadge(text: user.requestedRole?.title ?? "", fill: Theme.highlight)
+            }
+            HStack(spacing: 8) {
+                AdminPill(title: "Approve", fill: Theme.success, textColor: .white) {
+                    Task { await model.decideRole(user, approve: true) }
+                }
+                AdminPill(title: "Reject") { Task { await model.decideRole(user, approve: false) } }
+                AdminPill(title: "Info") { openedID = user.id }
+            }
+            .disabled(model.savingID != nil)
+            .opacity(model.savingID == user.id ? 0.5 : 1)
+        }
+        .foregroundStyle(Theme.ink)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .pqCard()
+    }
+
+    private func emptyText(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .padding(.vertical, 40)
+    }
+
+    /// Search for the Users tab.
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField("Search by name or email", text: $search)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+        }
+        .padding(12)
+        .pqCard(shadow: false)
+    }
+
+    /// A banned account with Unban right on the card.
+    private func bannedCard(_ user: User) -> some View {
+        HStack(spacing: 12) {
+            GameAvatar(name: user.name)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(user.name).font(.subheadline.bold())
+                Text(user.userRole.title).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            AdminPill(title: "Info") { openedID = user.id }
+            AdminPill(title: "Unban", fill: Theme.success, textColor: .white) {
+                Task { await model.unban(user) }
+            }
+        }
+        .disabled(model.savingID != nil)
+        .opacity(model.savingID == user.id ? 0.5 : 1)
+        .foregroundStyle(Theme.ink)
+        .padding(12)
+        .pqCard()
+    }
+
+    /// One user in the list; opens the account.
     private func userCard(_ user: User) -> some View {
         Button { openedID = user.id } label: {
             HStack(spacing: 12) {
@@ -332,8 +476,8 @@ struct AdminAccountsView: View {
                     Text(user.userRole.title).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if model.suspended[user.id] != nil {
-                    CreatorBadge(text: "Suspended", fill: Theme.danger, textColor: .white)
+                if model.banned[user.id] != nil {
+                    CreatorBadge(text: "Banned", fill: Theme.danger, textColor: .white)
                 } else if user.status == .pending {
                     CreatorBadge(text: "Pending", fill: Theme.warning, textColor: .black)
                 }
@@ -358,14 +502,14 @@ struct AdminAccountDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(SessionStore.self) private var session: SessionStore?     // nil in previews
     @State private var newRole: UserRole?
-    @State private var confirmSuspend = false
+    @State private var confirmBan = false
     @State private var confirmRemove = false
 
     private let roles: [UserRole] = [.Player, .QuizCreator, .ChallengeHost, .Admin]
 
     private var user: User? { model.users.first { $0.id == userID } }
     private var isMe: Bool { session?.user?.id == userID }
-    private var isSuspended: Bool { model.suspended[userID] != nil }
+    private var isBanned: Bool { model.banned[userID] != nil }
 
     var body: some View {
         ScrollView {
@@ -416,14 +560,14 @@ struct AdminAccountDetailView: View {
                  ? "\(user?.name ?? "") will become an Admin and can manage every quiz and account."
                  : "\(user?.name ?? "") will become a \(role.title).")
         }
-        .alert("Suspend this account?", isPresented: $confirmSuspend) {
-            Button("Suspend", role: .destructive) {
+        .alert("Ban this account?", isPresented: $confirmBan) {
+            Button("Ban", role: .destructive) {
                 guard let user else { return }
-                Task { _ = await model.suspend(user) }
+                Task { _ = await model.ban(user) }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("They can't use PolyQuiz until an admin ends the suspension.")
+            Text("\(user?.name ?? "This user") can't use PolyQuiz until an admin unbans the account. Their games and profile are kept.")
         }
         .alert("Remove this account?", isPresented: $confirmRemove) {
             Button("Remove", role: .destructive) {
@@ -438,6 +582,7 @@ struct AdminAccountDetailView: View {
         }
     }
 
+    /// Photo, name and status.
     private func header(_ user: User) -> some View {
         VStack(spacing: 8) {
             if let photo = user.PFP, !photo.isEmpty {
@@ -446,8 +591,8 @@ struct AdminAccountDetailView: View {
                 GameAvatar(name: user.name, size: 80)
             }
             Text(user.name).font(.title3.bold())
-            if isSuspended {
-                CreatorBadge(text: "Suspended", fill: Theme.danger, textColor: .white)
+            if isBanned {
+                CreatorBadge(text: "Banned", fill: Theme.danger, textColor: .white)
             } else if user.status == .pending {
                 CreatorBadge(text: "Waiting for approval", fill: Theme.warning, textColor: .black)
             } else {
@@ -457,12 +602,13 @@ struct AdminAccountDetailView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// Email, role, joined date and favourites.
     private func info(_ user: User) -> some View {
         VStack(spacing: 12) {
             // on its own line, because emails are too long to fit next to the label
             VStack(alignment: .leading, spacing: 4) {
                 Text("Email").font(.caption).foregroundStyle(.secondary)
-                Text(user.email)
+                Text(user.email.isEmpty ? "Guest, no email" : user.email)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(2)
                     .minimumScaleFactor(0.7)
@@ -475,13 +621,14 @@ struct AdminAccountDetailView: View {
             Divider()
             infoRow("Joined", user.createdAt.formatted(date: .abbreviated, time: .omitted))
             Divider()
-            infoRow("Favourites", user.favouriteCategories.isEmpty
-                    ? "None" : user.favouriteCategories.joined(separator: ", "))
+            infoRow("Favourites", user.currentFavourites.isEmpty
+                    ? "None" : user.currentFavourites.joined(separator: ", "))
         }
         .padding(14)
         .pqCard(shadow: false)
     }
 
+    /// One label with its value.
     private func infoRow(_ title: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title).font(.caption).foregroundStyle(.secondary)
@@ -493,6 +640,7 @@ struct AdminAccountDetailView: View {
         }
     }
 
+    /// Menu that changes the role.
     private func roleMenu(_ user: User) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Change role").font(.caption).foregroundStyle(.secondary)
@@ -515,19 +663,20 @@ struct AdminAccountDetailView: View {
         }
     }
 
+    /// Ban or Unban, and Remove.
     @ViewBuilder
     private func buttons(_ user: User) -> some View {
         VStack(spacing: 12) {
-            if isSuspended {
-                Button("End suspension") { Task { await model.unsuspend(user) } }
+            if isBanned {
+                Button("Unban account") { Task { await model.unban(user) } }
                     .buttonStyle(.gamePrimary)
             } else {
                 if user.status == .pending {
                     Button("Approve") { Task { await model.decide(user, approve: true) } }
                         .buttonStyle(.gamePrimary)
                 }
-                Button { confirmSuspend = true } label: {
-                    Text("Suspend account").foregroundStyle(Theme.danger)
+                Button { confirmBan = true } label: {
+                    Label("Ban account", systemImage: "nosign").foregroundStyle(Theme.danger)
                 }
                 .buttonStyle(.gameSecondary)
             }
@@ -541,6 +690,7 @@ struct AdminAccountDetailView: View {
 // MARK: - Quizzes made by one user
 
 struct AdminUserQuizzesView: View {
+    /// The filter chips above the user's quizzes.
     enum Filter: Hashable, CaseIterable { case all, pending, approved, rejected }
 
     let userID: String
@@ -554,6 +704,7 @@ struct AdminUserQuizzesView: View {
 
     private var quizzes: [SubmittedQuiz] { model.quizzes.filter { $0.creatorID == userID } }
 
+    /// The quizzes for the chosen filter.
     private var shown: [SubmittedQuiz] {
         switch filter {
         case .all:      quizzes
@@ -613,6 +764,7 @@ struct AdminUserQuizzesView: View {
         }
     }
 
+    /// One of the user's quizzes, with its status.
     private func card(_ quiz: SubmittedQuiz) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
@@ -640,8 +792,8 @@ struct AdminUserQuizzesView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 18)
                             .padding(.vertical, 7)
-                            .background(Theme.navy, in: .capsule)
-                            .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+                            .background(Theme.action, in: .capsule)
+                            .overlay(Capsule().stroke(Theme.outline, lineWidth: Theme.border))
                     }
                     .buttonStyle(.plain)
                 }
@@ -678,6 +830,7 @@ struct AdminUserQuizzesView: View {
         }
     }
 
+    /// Runs the work and shows a banner if it fails.
     private func save(_ work: @escaping () async throws -> Void) {
         isSaving = true
         Task {

@@ -8,10 +8,12 @@
 
 import SwiftUI
 
+/// Star shape behind badges and trophies.
 struct BadgeStarburstShape: Shape {
     var points: Int = 14
     var innerRatio: CGFloat = 0.72
 
+    /// Draws the star: every second point is closer to the middle.
     func path(in rect: CGRect) -> Path {
         var path = Path()
         let center = CGPoint(x: rect.midX, y: rect.midY)
@@ -47,11 +49,11 @@ struct StarburstBadge: View {
 
             ZStack {
                 BadgeStarburstShape().fill(Theme.cyan)
-                BadgeStarburstShape().stroke(Theme.ink, style: StrokeStyle(lineWidth: 3, lineJoin: .round))
+                BadgeStarburstShape().stroke(Theme.outline, style: StrokeStyle(lineWidth: 3, lineJoin: .round))
 
                 Circle()
                     .fill(Theme.surface)
-                    .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
+                    .overlay(Circle().stroke(Theme.outline, lineWidth: Theme.border))
                     .frame(width: side * 0.42, height: side * 0.42)
 
                 Image(systemName: icon)

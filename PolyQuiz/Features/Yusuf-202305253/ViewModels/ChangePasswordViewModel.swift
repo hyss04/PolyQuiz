@@ -26,6 +26,7 @@ final class ChangePasswordViewModel {
 
     static let rule = "At least 8 characters with 1 number."
 
+    /// Checks all fields and sets their errors.
     @discardableResult
     func validate() -> Bool {
         currentError = currentPassword.isEmpty ? "Enter your current password" : nil

@@ -11,14 +11,16 @@
 import SwiftUI
 import WidgetKit
 
+/// What the widget shows at one moment.
 struct StreakEntry: TimelineEntry {
     let date: Date
     let day: WidgetDay?             // nil: not logged in
 }
 
+/// Gives iOS the content of the widget and when to refresh it.
 struct StreakProvider: TimelineProvider {
     static let sample = WidgetDay(name: "Demo", streak: 4, playedToday: false,
-                                  category: "Reasoning", questionCount: 5)
+                                  category: "General Knowledge", questionCount: 5)
 
     func placeholder(in context: Context) -> StreakEntry {
         StreakEntry(date: .now, day: Self.sample)
@@ -44,6 +46,7 @@ struct StreakProvider: TimelineProvider {
     }
 }
 
+/// Picks the layout for the widget's size.
 struct StreakWidgetView: View {
     let entry: StreakEntry
     @Environment(\.widgetFamily) private var family
@@ -63,6 +66,7 @@ struct StreakWidgetView: View {
         .containerBackground(navy, for: .widget)
     }
 
+    /// Small widget: the streak.
     private func small(_ day: WidgetDay) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Label("PolyQuiz", systemImage: "flame.fill")
@@ -88,6 +92,7 @@ struct StreakWidgetView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Medium widget: the streak and today's category.
     private func medium(_ day: WidgetDay) -> some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
@@ -123,6 +128,7 @@ struct StreakWidgetView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Shown when nobody is logged in.
     private var loggedOut: some View {
         VStack(spacing: 6) {
             Image(systemName: "flame")
@@ -135,6 +141,7 @@ struct StreakWidgetView: View {
     }
 }
 
+/// The streak widget and its sizes.
 struct StreakWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "PolyQuizStreak", provider: StreakProvider()) { entry in
@@ -146,6 +153,7 @@ struct StreakWidget: Widget {
     }
 }
 
+/// Starts the widget extension.
 @main
 struct PolyQuizWidgetBundle: WidgetBundle {
     var body: some Widget {

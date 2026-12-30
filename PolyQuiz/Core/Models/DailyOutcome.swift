@@ -7,6 +7,7 @@
 
 import Foundation
 
+/// Result of today's challenge.
 struct DailyOutcome: Equatable {
     let score: Int
     let total: Int

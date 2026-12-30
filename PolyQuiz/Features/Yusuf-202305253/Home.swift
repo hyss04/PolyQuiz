@@ -9,20 +9,25 @@
 //
 
 import SwiftUI
+import FirebaseFirestore
 
+/// The screens Home can open.
 enum HomeRoute: Hashable {
     case notifications
 }
 
-/// Pages opened by the role buttons on Home (Quiz Creators and Admins only).
+/// Pages opened by the role buttons on Home (not shown to Players).
 enum HomeRolePage: String, Identifiable {
-    case quizCreator, adminControls
+    case myQuizzes, adminControls
     var id: String { rawValue }
 }
 
+/// The Home tab.
 struct HomeView: View {
     /// Switches to another tab (Rooms, Profile).
     var onOpen: (AppTab) -> Void = { _ in }
+    /// Opens a part of the Rooms tab: Join Room, Create Room or My Tournaments.
+    var onPlayHub: (PlayHubRequest) -> Void = { _ in }
     /// Opens Practice on a category (Play now, category tiles).
     var onPractice: (PracticeRequest) -> Void = { _ in }
 
@@ -32,6 +37,7 @@ struct HomeView: View {
     @State private var viewModel = HomeViewModel()
     @State private var path: [HomeRoute] = []
     @State private var rolePage: HomeRolePage?
+    @State private var showsAIGenerator = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -76,11 +82,12 @@ struct HomeView: View {
                 }
             }
             .navigationDestination(for: HomeRoute.self) { _ in NotificationsView() }
+            .fullScreenCover(isPresented: $showsAIGenerator) { PolyAIGeneratorView() }
             .fullScreenCover(item: $rolePage) { page in
                 NavigationStack {
                     Group {
                         switch page {
-                        case .quizCreator:
+                        case .myQuizzes:
                             MyQuizzesView()
                         case .adminControls:
                             ReviewDashboardView(onLogout: {
@@ -104,6 +111,7 @@ struct HomeView: View {
         if let user = session.user { await viewModel.load(for: user) }
     }
 
+    /// Everything under the header.
     private func content(for user: User) -> some View {
         VStack(alignment: .leading, spacing: 24) {
             DailyChallengeCard(
@@ -117,20 +125,14 @@ struct HomeView: View {
                 .redacted(reason: viewModel.hasLoaded ? [] : .placeholder)
 
             HStack(spacing: 14) {
-                Button("Join Room") { onOpen(.rooms) }
+                Button("Join Room") { onPlayHub(.joinRoom) }
                     .buttonStyle(SecondaryButtonStyle())
-                Button("Create Room") { onOpen(.rooms) }
+                Button("Create Room") { onPlayHub(.createRoom) }
                     .buttonStyle(PrimaryButtonStyle())
             }
 
-            // Players and Challenge Hosts don't see these.
-            if user.userRole == .QuizCreator {
-                Button("Quiz Creator") { rolePage = .quizCreator }
-                    .buttonStyle(SecondaryButtonStyle())
-            }
-            if user.userRole == .Admin {
-                Button("Admin Controls") { rolePage = .adminControls }
-                    .buttonStyle(PrimaryButtonStyle())
+            if user.userRole.canCreateQuizzes {
+                roleButtons(for: user.userRole)
             }
 
             VStack(alignment: .leading, spacing: 12) {
@@ -139,8 +141,9 @@ struct HomeView: View {
                     .foregroundStyle(Theme.ink)
                     .accessibilityAddTraits(.isHeader)
                 // Wider tiles at the largest text sizes so category names are not cut (HIG: Dynamic Type).
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 150 : 76),
-                                             spacing: 10)], spacing: 10) {
+                LazyVGrid(columns: dynamicTypeSize.isAccessibilitySize
+                          ? [GridItem(.flexible())]
+                          : Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                     ForEach(QuizCategory.all, id: \.self) { category in
                         CategoryTile(title: category) { onPractice(.category(category)) }
                     }
@@ -148,12 +151,35 @@ struct HomeView: View {
             }
 
             VStack(alignment: .leading, spacing: 12) {
-                Text("Live Tournaments")
+                Text("Tournaments")
                     .font(.title3.bold())
                     .foregroundStyle(Theme.ink)
                     .accessibilityAddTraits(.isHeader)
-                NoTournamentsCard { onOpen(.rooms) }
+                TournamentsCard { onOpen(.rooms) }
             }
+        }
+    }
+
+    /// Each role sees the buttons of the role before it, plus its own:
+    /// Quiz Creator (quizzes) → Challenge Host (tournaments) → Admin (requests and accounts).
+    private func roleButtons(for role: UserRole) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(role == .Admin ? "Create and manage" : "Create")
+                .font(.title3.bold())
+                .foregroundStyle(Theme.ink)
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 240 : 150),
+                                         spacing: 14)], spacing: 14) {
+                Button("My Quizzes", systemImage: "square.and.pencil") { rolePage = .myQuizzes }
+                Button("Quiz with AI", systemImage: "sparkles") { showsAIGenerator = true }
+                if role.canHostTournaments {
+                    Button("Tournaments", systemImage: "trophy") { onPlayHub(.myTournaments) }
+                }
+                if role == .Admin {
+                    Button("Admin", systemImage: "checkmark.shield") { rolePage = .adminControls }
+                }
+            }
+            .buttonStyle(SecondaryButtonStyle())
         }
     }
 }
@@ -284,8 +310,29 @@ private struct CategoryTile: View {
 }
 
 /// Shown until Jaffar's Tournaments feature (Feature 9) provides live tournaments.
-private struct NoTournamentsCard: View {
+struct TournamentsCard: View {
     let onRooms: () -> Void
+    @State private var tournaments: [Tournament] = []
+    @State private var listener: ListenerRegistration?
+
+    /// A live one first, else the next one that can be joined.
+    static func featured(in tournaments: [Tournament], now: Date = .now) -> Tournament? {
+        let open = tournaments.filter { $0.approval == .approved }
+        return open.first { $0.status == .live }
+            ?? open.filter { $0.status == .upcoming && $0.date > now }.min { $0.date < $1.date }
+    }
+
+    private var featured: Tournament? { Self.featured(in: tournaments) }
+
+    private var title: String { featured?.name ?? "No tournaments right now" }
+
+    private var message: String {
+        guard let featured else { return "Join a room to play with others meanwhile." }
+        let players = featured.players.count == 1 ? "1 player" : "\(featured.players.count) players"
+        return featured.status == .live
+            ? "Live now · \(players)"
+            : "\(featured.date.formatted(date: .abbreviated, time: .shortened)) · \(players) joined"
+    }
 
     var body: some View {
         AdaptiveStack(spacing: 14) {
@@ -294,28 +341,36 @@ private struct NoTournamentsCard: View {
                 .foregroundStyle(Theme.ink)
                 .frame(width: 44, height: 44)
                 .background(Theme.highlight, in: .rect(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.ink, lineWidth: Theme.border))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.outline, lineWidth: Theme.border))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("No live tournaments right now")
+                Text(title)
                     .font(.subheadline.bold())
                     .foregroundStyle(Theme.ink)
-                Text("Join a room to play with others meanwhile.")
+                Text(message)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Button("Rooms", action: onRooms)
+            Button(featured == nil ? "Rooms" : "Open", action: onRooms)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 14)
                 .frame(minHeight: 44)                  // HIG: at least 44 pt to tap
-                .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+                .overlay(Capsule().stroke(Theme.outline, lineWidth: Theme.border))
                 .contentShape(.capsule)
                 .buttonStyle(.plain)
         }
         .padding(14)
         .pqCard(shadow: false)
+        .onAppear {
+            guard GameFirebase.isAvailable, listener == nil else { return }
+            listener = GameFirebase.shared.listenToTournaments { tournaments = $0 }
+        }
+        .onDisappear {
+            listener?.remove()
+            listener = nil
+        }
     }
 }
 

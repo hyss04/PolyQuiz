@@ -11,6 +11,7 @@
 
 import Foundation
 
+/// The days on which the daily challenge was done.
 struct DailyStreak: Equatable {
     /// Each entry is the start of a calendar day.
     private(set) var completedDays: Set<Date> = []

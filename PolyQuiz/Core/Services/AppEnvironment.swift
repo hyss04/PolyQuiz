@@ -14,12 +14,13 @@ import Observation
 @Observable
 final class AppSessionStore {
     var currentUser: PolyUser?
-    var selectedRole: UserRole = .Player
     /// Selected tab lives here so any screen can jump to another tab.
     var selectedTab: AppTab = .home
+    /// The part of the Rooms tab another screen asked for (Home's buttons).
+    var playRequest: PlayHubRequest?
     var isFirebaseConfigured: Bool
 
-    // Badges (sample data until Firestore is connected)
+    // Badges
     var badges: [Badge]
     var newBadge: Badge?
 
@@ -36,8 +37,11 @@ final class AppSessionStore {
     var dailyRun: PracticeSession?
     var dailyRunDate = Date()
     private var queuedBadges: [Badge] = []
+    /// Counted from the player's games in Firestore (see `updateBadges(from:)`).
+    private var savedGameStats = BadgeStats()
     private var storageKey: String?
 
+    /// What is kept on the phone.
     private struct Saved: Codable {
         var xp: Int, games: Int, perfect: Int, night: Int, best: Int
         var pins: [String]
@@ -60,8 +64,11 @@ final class AppSessionStore {
         nightGames = saved?.night ?? 0
         practiceLevels = saved?.levels ?? [:]
         dailyStreak = DailyStreak(completedDays: saved?.days ?? [], bestStreak: saved?.best ?? 0)
-        badges = saved?.badges ?? Badge.samples.map { var b = $0; b.progress = 0; return b }
+        // only the progress is taken from the phone, so names and icons are always the current ones
+        let progress = Dictionary((saved?.badges ?? []).map { ($0.id, $0.progress) }) { $1 }
+        badges = Badge.samples.map { var b = $0; b.progress = progress[$0.id] ?? 0; return b }
         newBadge = nil
+        savedGameStats = BadgeStats()
         refreshBadges()
     }
 
@@ -104,11 +111,6 @@ final class AppSessionStore {
 
     func dismissNewBadge() {
         newBadge = queuedBadges.isEmpty ? nil : queuedBadges.removeFirst()
-    }
-
-    func setRole(_ role: UserRole) {
-        selectedRole = role
-        currentUser?.role = role
     }
 
     func practiceLevel(for category: QuizCategory) -> QuestionDifficulty {
@@ -159,14 +161,23 @@ final class AppSessionStore {
 
     // MARK: Badge unlocking
 
+    /// Called when the saved games load or change, so badges also count room games
+    /// and games played on another phone.
+    func updateBadges(from results: [GameResult]) {
+        savedGameStats = BadgeStats(results: results)
+        refreshBadges()
+    }
+
     /// Updates badge progress from the player's stats. A newly unlocked
     /// badge becomes `newBadge` (shows the banner) and pays its XP reward.
     func refreshBadges(now: Date = Date()) {
         let stats = BadgeStats(
             currentStreak: dailyStreak.currentStreak(asOf: now),
-            gamesPlayed: currentUser?.gamesPlayed ?? 0,
-            perfectSessions: perfectSessions,
-            nightGames: nightGames
+            // The same game is in both counts, so take the higher one instead of adding them.
+            gamesPlayed: max(currentUser?.gamesPlayed ?? 0, savedGameStats.gamesPlayed),
+            perfectSessions: max(perfectSessions, savedGameStats.perfectSessions),
+            nightGames: max(nightGames, savedGameStats.nightGames),
+            wins: savedGameStats.wins
         )
         let update = BadgeEngine.updated(badges, stats: stats)
         badges = update.badges

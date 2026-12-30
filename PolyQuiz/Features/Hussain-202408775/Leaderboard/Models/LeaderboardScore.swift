@@ -32,8 +32,10 @@ struct LeaderboardScore: Codable, Equatable {
         return totals.values.reduce(0, +)
     }
 
+    /// Room and tournament games count the points earned in the game (speed bonus included).
+    /// Practice games, and games saved before points were kept, count 100 per correct answer.
     private static func points(_ results: [GameResult]) -> [String: Int] {
-        results.reduce(into: [:]) { $0[$1.category, default: 0] += $1.score * pointsPerCorrectAnswer }
+        results.reduce(into: [:]) { $0[$1.category, default: 0] += $1.points ?? $1.score * pointsPerCorrectAnswer }
     }
 }
 

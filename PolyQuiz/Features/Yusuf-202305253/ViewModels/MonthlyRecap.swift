@@ -9,6 +9,7 @@
 
 import Foundation
 
+/// The numbers of one month, worked out from the saved games.
 struct MonthlyRecap: Equatable {
     /// The first moment of the month.
     let month: Date
@@ -148,6 +149,7 @@ struct MonthlyRecap: Equatable {
         return scored.max { ($0.1, $0.2, $1.0) < ($1.1, $1.2, $0.0) }?.0
     }
 
+    /// The most days in a row with a game.
     private static func longestRun(in days: Set<Date>, calendar: Calendar) -> Int {
         var best = 0
         for day in days {

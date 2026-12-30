@@ -21,6 +21,15 @@ struct User: Codable, Identifiable, Equatable {
     var createdAt: Date = .now
     /// When the user agreed to the Terms of Service at sign-up (nil for accounts made before 14 Dec 2026).
     var termsAcceptedAt: Date? = nil
+    /// A bigger role the user asked for in Settings. An admin approves it in Accounts.
+    var requestedRole: UserRole? = nil
+    /// true while an admin has banned the account. Only admins can change it (Firestore rules).
+    var isSuspended: Bool? = nil
+
+    var isBanned: Bool { isSuspended == true }
+
+    /// The favourites that are still in the app (Reasoning, Memory and Language were removed).
+    var currentFavourites: [String] { favouriteCategories.filter(QuizCategory.all.contains) }
 
     /// First letter of the name, shown in the round avatar when there is no picture.
     var initial: String {
@@ -28,11 +37,22 @@ struct User: Codable, Identifiable, Equatable {
     }
 }
 
-enum UserRole: String, Codable, CaseIterable {
+/// Each role can do everything the role before it can:
+/// Player (play) → Quiz Creator (+ quizzes) → Challenge Host (+ tournaments) → Admin (+ approvals and accounts).
+enum UserRole: String, Codable, CaseIterable, Comparable {
     case Player
     case QuizCreator
     case ChallengeHost
     case Admin
+
+    private var level: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+    static func < (left: UserRole, right: UserRole) -> Bool { left.level < right.level }
+
+    var canCreateQuizzes: Bool { self >= .QuizCreator }
+    var canHostTournaments: Bool { self >= .ChallengeHost }
+
+    /// The bigger roles a user can ask for. Only an admin can make someone an Admin.
+    var requestable: [UserRole] { [.QuizCreator, .ChallengeHost].filter { $0 > self } }
 }
 
 /// Quiz Creator and Challenge Host accounts start as `pending` until an Admin approves them.

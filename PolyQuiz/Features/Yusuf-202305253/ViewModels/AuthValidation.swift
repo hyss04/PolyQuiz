@@ -8,6 +8,7 @@
 
 import Foundation
 
+/// Rules for email and password.
 enum AuthValidation {
     static let minimumPasswordLength = 8
 
@@ -27,6 +28,7 @@ enum AuthValidation {
 
 /// The coloured message that slides in at the top of the screen.
 struct Banner: Equatable {
+    /// Red or green.
     enum Kind { case error, success }
 
     let kind: Kind

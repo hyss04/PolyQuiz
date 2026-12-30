@@ -12,6 +12,7 @@ import Observation
 /// My Progress screen (MVVM). The games come from ProfileViewModel, so nothing is loaded twice.
 @Observable
 final class ProgressViewModel {
+    /// The time range of the charts.
     enum Period: String, CaseIterable, Identifiable {
         case week = "Week"
         case month = "Month"
@@ -28,6 +29,7 @@ final class ProgressViewModel {
         let isCurrent: Bool
     }
 
+    /// Average score in one category.
     struct CategoryScore: Identifiable {
         let name: String
         let accuracy: Double
@@ -67,6 +69,7 @@ final class ProgressViewModel {
         return average.formatted(.percent.precision(.fractionLength(0))) + " avg"
     }
 
+    /// One bar per day, week or month, for the chosen period.
     var bars: [Bar] {
         let today = calendar.startOfDay(for: .now)
         switch period {

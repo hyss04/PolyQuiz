@@ -8,28 +8,29 @@
 
 import Foundation
 
+/// The three categories used in the whole app.
 enum QuizCategory: String, Codable, CaseIterable, Identifiable {
-    case reasoning = "Reasoning"
-    case memory = "Memory"
-    case language = "Language"
     case generalKnowledge = "General Knowledge"
     case bahrain = "Bahrain"
     case science = "Science"
 
     var id: String { rawValue }
 
+    /// Data saved with a category that no longer exists (Reasoning, Memory, Language) still opens.
+    init(from decoder: Decoder) throws {
+        let name = try decoder.singleValueContainer().decode(String.self)
+        self = QuizCategory(rawValue: name) ?? .generalKnowledge
+    }
+
     /// Category names as text, used by Home and Profile.
     static var all: [String] { allCases.map(\.rawValue) }
 
-    /// SF Symbol shown on category tiles (placeholder until final icons).
+    /// SF Symbol shown on category tiles.
     var icon: String {
         switch self {
-        case .reasoning: "brain.head.profile"
-        case .memory: "clock"
-        case .language: "globe"
-        case .generalKnowledge: "book"
+        case .generalKnowledge: "lightbulb"
         case .bahrain: "mappin.and.ellipse"
-        case .science: "atom"
+        case .science: "flask"
         }
     }
 }

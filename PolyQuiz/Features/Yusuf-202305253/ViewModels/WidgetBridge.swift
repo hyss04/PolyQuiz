@@ -9,6 +9,7 @@
 import Foundation
 import WidgetKit
 
+/// Sends the streak and today's category to the widget.
 enum WidgetBridge {
     /// Works out what the widget shows (pure, so it can be tested).
     static func snapshot(for user: User, results: [GameResult], now: Date = .now,

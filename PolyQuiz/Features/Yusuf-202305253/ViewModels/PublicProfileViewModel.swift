@@ -90,7 +90,7 @@ struct PublicPlayer: Equatable {
         name = user.name
         photoURL = user.PFP
         role = user.userRole
-        favouriteCategories = user.favouriteCategories
+        favouriteCategories = user.currentFavourites
         memberSince = user.createdAt
         self.stats = stats
     }
@@ -148,6 +148,7 @@ enum PublicStatsSync {
 /// State of the public profile screen (MVVM).
 @Observable
 final class PublicProfileViewModel {
+    /// What the screen shows.
     enum State: Equatable {
         case loading
         case loaded(PublicPlayer)
@@ -158,6 +159,7 @@ final class PublicProfileViewModel {
     private(set) var state: State = .loading
     private let service = ProfileService()
 
+    /// Loads another player's public profile.
     func load(userID: String) async {
         if case .loaded = state {} else { state = .loading }
         do {

@@ -48,6 +48,23 @@ final class SettingsViewModel {
     private(set) var statsPublic = true
     private(set) var isSavingPrivacy = false
 
+    private(set) var isSavingRole = false
+
+    /// "Ask to be a Quiz Creator / Challenge Host", or nil to take the request back.
+    func requestRole(_ role: UserRole?, using session: SessionStore) async {
+        isSavingRole = true
+        defer { isSavingRole = false }
+        do {
+            try await session.requestRole(role)
+            banner = role.map {
+                Banner(kind: .success, title: "Request sent",
+                       message: "An admin will review your \($0.title) request.")
+            } ?? Banner(kind: .success, title: "Request cancelled", message: "Your role stays the same.")
+        } catch {
+            banner = Banner(kind: .error, title: "Request not sent", message: error.localizedDescription)
+        }
+    }
+
     // Delete account sheet
     var isDeleteSheetShown = false
     var deletePassword = "" { didSet { if deletePassword != oldValue { deleteError = nil } } }
@@ -97,6 +114,7 @@ final class SettingsViewModel {
         statsPublic = await !PublicStatsSync.isHidden(uid)
     }
 
+    /// Shows or hides my stats for other players. Goes back if saving fails.
     func setStatsPublic(_ isPublic: Bool, for uid: String) async {
         guard isPublic != statsPublic, !isSavingPrivacy else { return }
         statsPublic = isPublic
@@ -115,6 +133,7 @@ final class SettingsViewModel {
         notificationsDenied = notificationsOn ? await ReminderService.shared.isDenied : false
     }
 
+    /// Sends the verification email again.
     func sendVerification(using session: SessionStore) async {
         guard !isSendingVerification else { return }
         isSendingVerification = true

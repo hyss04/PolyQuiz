@@ -8,6 +8,7 @@
 
 import Foundation
 
+/// Where practice gets its questions from.
 protocol QuestionProvider {
     func questions(
         category: QuizCategory,
@@ -16,18 +17,28 @@ protocol QuestionProvider {
     ) async throws -> [QuizQuestion]
 }
 
-/// Built-in questions (see SampleQuestionBank). Picks questions at the
-/// requested difficulty first, then the closest other difficulties.
-struct SampleQuestionProvider: QuestionProvider {
+/// The questions of one created quiz, in the creator's order.
+struct CreatedQuizProvider: QuestionProvider {
+    let quiz: PlayableQuiz
+
     func questions(
         category: QuizCategory,
         difficulty: QuestionDifficulty,
         count: Int
     ) async throws -> [QuizQuestion] {
-        let pool = SampleQuestionBank.all.filter { $0.category == category }
-        let closestFirst = pool.shuffled().sorted {
-            abs($0.difficulty.rank - difficulty.rank) < abs($1.difficulty.rank - difficulty.rank)
-        }
-        return Array(closestFirst.prefix(count)).shuffled()
+        quiz.questions
+    }
+}
+
+/// The app's own questions, the same list Rooms uses. The difficulty decides the mix of
+/// easy, medium and hard questions (see QuestionMix).
+struct SharedQuestionProvider: QuestionProvider {
+    func questions(
+        category: QuizCategory,
+        difficulty: QuestionDifficulty,
+        count: Int
+    ) async throws -> [QuizQuestion] {
+        var generator = SystemRandomNumberGenerator()
+        return SharedQuestionBank.pick(category, difficulty, count: count, using: &generator)
     }
 }

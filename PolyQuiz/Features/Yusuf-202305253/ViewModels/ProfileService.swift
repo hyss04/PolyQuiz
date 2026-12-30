@@ -10,6 +10,7 @@
 import Foundation
 import FirebaseFirestore
 
+/// Every Firestore read and write for games and notifications.
 struct ProfileService {
     private let users = Firestore.firestore().collection("users")
 
@@ -173,9 +174,10 @@ enum SampleData {
         .now.addingTimeInterval(-(days * 86_400 + hour * 3_600))
     }
 
+    /// Example games for test accounts.
     static func results() -> [GameResult] {
         [
-            GameResult(category: "Reasoning", difficulty: "Hard", score: 8, total: 10, place: 1,
+            GameResult(category: "Bahrain", difficulty: "Hard", score: 8, total: 10, place: 1,
                        playedAt: daysAgo(0, hour: 2), answers: [
                         AnsweredQuestion(question: "What is the capital of Bahrain?",
                                          yourAnswer: "Muharraq", correctAnswer: "Manama"),
@@ -198,23 +200,24 @@ enum SampleData {
                         AnsweredQuestion(question: "How many planets are in the Solar System?",
                                          yourAnswer: "8", correctAnswer: "8"),
                        ]),
-            GameResult(category: "Language", difficulty: "Medium", score: 7, total: 10, place: 1,
+            GameResult(category: "General Knowledge", difficulty: "Medium", score: 7, total: 10, place: 1,
                        playedAt: daysAgo(3)),
-            GameResult(category: "Reasoning", difficulty: "Medium", score: 9, total: 10, place: 1,
+            GameResult(category: "General Knowledge", difficulty: "Medium", score: 9, total: 10, place: 1,
                        playedAt: daysAgo(4)),
             GameResult(category: "Science", difficulty: "Medium", score: 5, total: 10, place: nil,
                        playedAt: daysAgo(5)),
             GameResult(category: "Bahrain", difficulty: "Easy", score: 8, total: 10, place: 2,
                        playedAt: daysAgo(6)),
-            GameResult(category: "Language", difficulty: "Hard", score: 6, total: 10, place: 4,
+            GameResult(category: "General Knowledge", difficulty: "Hard", score: 6, total: 10, place: 4,
                        playedAt: daysAgo(12)),
-            GameResult(category: "Reasoning", difficulty: "Easy", score: 8, total: 10, place: 1,
+            GameResult(category: "General Knowledge", difficulty: "Easy", score: 8, total: 10, place: 1,
                        playedAt: daysAgo(20)),
             GameResult(category: "Science", difficulty: "Hard", score: 5, total: 10, place: 2,
                        playedAt: daysAgo(45)),
         ]
     }
 
+    /// Example notifications for test accounts.
     static func notifications() -> [AppNotification] {
         [
             AppNotification(kind: .quizRejected, title: "Quiz rejected",

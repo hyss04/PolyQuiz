@@ -47,6 +47,7 @@ struct BadgesScreen: View {
                 onCancel: { pinTarget = nil }
             )
             .presentationDetents([.height(340)])
+            .presentationBackground(Theme.sheet)
             .presentationDragIndicator(.visible)
         }
         .overlay {
@@ -60,6 +61,7 @@ struct BadgesScreen: View {
     }
 }
 
+/// All badges in a grid.
 struct BadgesView: View {
     let badges: [Badge]
     let newBadge: Badge?
@@ -105,6 +107,7 @@ struct BadgesView: View {
         .background(Theme.background)
     }
 
+    /// Tells the player about a new badge.
     private func newBadgeBanner(_ badge: Badge) -> some View {
         HStack {
             Text("New badge: \(badge.title)!")
@@ -112,16 +115,17 @@ struct BadgesView: View {
             Spacer()
             Button("View") { onViewNew(badge) }
                 .font(.subheadline.bold())
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.onSelected)
                 .padding(.horizontal, Theme.Spacing.md)
                 .padding(.vertical, Theme.Spacing.xs + 2)
-                .background(Theme.ink)
+                .background(Theme.selected)
                 .clipShape(Capsule())
         }
         .padding(Theme.Spacing.md)
         .pqCard(shadow: false)
     }
 
+    /// How many badges are unlocked.
     private var progressCard: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             HStack {
@@ -137,6 +141,7 @@ struct BadgesView: View {
     }
 }
 
+/// One badge in the grid.
 struct BadgeTile: View {
     let badge: Badge
     var isPinned: Bool = false
@@ -163,7 +168,7 @@ struct BadgeTile: View {
                 if isPinned {
                     Image(systemName: "pin.fill")
                         .font(.caption2)
-                        .foregroundStyle(Theme.navy)
+                        .foregroundStyle(Color.navyLink)
                         .padding(6)
                 }
             }

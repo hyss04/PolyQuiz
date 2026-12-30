@@ -4,6 +4,7 @@ import SwiftUI
 // MARK: - My Quizzes
 
 struct MyQuizzesView: View {
+    /// The filter chips of My Quizzes.
     enum QuizFilter: String, CaseIterable {
         case all = "All", pending = "Pending", approved = "Approved", rejected = "Rejected"
     }
@@ -13,6 +14,7 @@ struct MyQuizzesView: View {
 
     @State private var selected: QuizFilter = .all
     @State private var model = CreatorQuizList()
+    @State private var stats = QuizStatsModel()          // live plays and scores of my quizzes
     @State private var unreadCount = 0
     @Environment(SessionStore.self) private var session: SessionStore?     // nil in previews
     /// The open quiz. Kept apart from the list, so the page stays open when its status changes.
@@ -27,10 +29,9 @@ struct MyQuizzesView: View {
         ScrollView {
             VStack(spacing: 14) {
                 HStack(spacing: 12) {
-                    // plays and average score need results from the game, which are not saved yet
                     CreatorStatCard(number: "\(model.quizzes.count)", label: "Quizzes")
-                    CreatorStatCard(number: "0", label: "Plays")
-                    CreatorStatCard(number: "0%", label: "Avg score")
+                    CreatorStatCard(number: "\(stats.total.plays)", label: "Plays")
+                    CreatorStatCard(number: stats.total.averageText, label: "Avg score")
                 }
 
                 GameSegmented(options: QuizFilter.allCases, selection: $selected) { $0.rawValue }
@@ -75,9 +76,11 @@ struct MyQuizzesView: View {
         }
         .onAppear { model.start(.mine, viewer: "list") }
         .onDisappear { model.stop(viewer: "list") }
+        .onChange(of: model.quizzes.map(\.id), initial: true) { _, ids in stats.watch(ids) }
         .task(id: session?.user?.id) { await watchNotifications() }
     }
 
+    /// Opens the notifications.
     private var bell: some View {
         NavigationLink {
             NotificationsView()
@@ -106,10 +109,11 @@ struct MyQuizzesView: View {
         if quiz.status == .pending {
             QuizCreator(editing: quiz.draft, isSent: true)       // read only while the admin reviews it
         } else {
-            CreatorQuizView(model: model, original: quiz)
+            CreatorQuizView(model: model, stats: stats, original: quiz)
         }
     }
 
+    /// One of the creator's quizzes, with its status and stats.
     private func row(_ quiz: SubmittedQuiz) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
@@ -134,7 +138,7 @@ struct MyQuizzesView: View {
     private func subtitle(_ quiz: SubmittedQuiz) -> String {
         switch quiz.status {
         case .pending:  "Waiting for admin review"
-        case .approved: "0 plays · 0% avg score"
+        case .approved: stats.plays(of: quiz.id).text
         case .rejected: "Reason: \(quiz.rejectionReason)"
         case .draft:    "Not published"
         }
@@ -145,9 +149,11 @@ struct MyQuizzesView: View {
 
 struct CreatorQuizView: View {
     let model: CreatorQuizList
+    var stats = QuizStatsModel()
     let original: SubmittedQuiz
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(SessionStore.self) private var session: SessionStore?     // nil in previews
     @State private var confirmDelete = false
     @State private var confirmUnpublish = false
     @State private var isSaving = false
@@ -262,12 +268,14 @@ struct CreatorQuizView: View {
         CreatorBadge(text: "Live", fill: Theme.success, textColor: .white)
 
         HStack(spacing: 12) {
-            CreatorStatCard(number: "0", label: "Plays")
-            CreatorStatCard(number: "0%", label: "Avg score")
+            CreatorStatCard(number: "\(stats.plays(of: quiz.id).plays)", label: "Plays")
+            CreatorStatCard(number: stats.plays(of: quiz.id).averageText, label: "Avg score")
             CreatorStatCard(number: "\(quiz.questions.count)", label: "Questions")
         }
 
-        note("Editing a published quiz sends it back to admin review before changes go live.")
+        if session?.user?.userRole != .Admin {
+            note("Editing a published quiz sends it back to admin review before changes go live.")
+        }
 
         flaggedQuestions
 
@@ -316,6 +324,7 @@ struct CreatorQuizView: View {
         .buttonStyle(.gameSecondary)
     }
 
+    /// Runs the work and shows a banner if it fails.
     private func run(_ work: @escaping () async throws -> Void) {
         isSaving = true
         Task {
@@ -329,6 +338,7 @@ struct CreatorQuizView: View {
     }
 }
 
+/// One number with its label.
 struct CreatorStatCard: View {
     let number: String
     let label: String

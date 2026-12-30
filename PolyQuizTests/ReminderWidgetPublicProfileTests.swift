@@ -34,9 +34,9 @@ struct ReminderPlannerTests {
 
     @Test func todaysReminderMentionsTheStreak() {
         let plan = ReminderPlanner.plan(now: now, hour: 18, minute: 0, playedToday: false, streak: 4,
-                                        favourites: ["Memory"])
+                                        favourites: ["Bahrain"])
         #expect(plan[0].title == "Keep your 4-day streak alive")
-        #expect(plan[0].body == "Today's challenge: Memory · 5 questions.")
+        #expect(plan[0].body == "Today's challenge: Bahrain · 5 questions.")
         #expect(plan[1].title == "Your daily challenge is ready")
     }
 }
@@ -90,13 +90,13 @@ struct WidgetSnapshotTests {
     let now = TestData.day("2026-12-13 10:00")
 
     @Test func snapshotFromGames() {
-        let user = TestData.user(name: "Yusuf Marhoon", favourites: ["Memory"])
+        let user = TestData.user(name: "Yusuf Marhoon", favourites: ["Bahrain"])
         let results = [TestData.game(score: 7, daysAgo: 0)]
         let snapshot = WidgetBridge.snapshot(for: user, results: results, now: .now)
         #expect(snapshot.name == "Yusuf")
         #expect(snapshot.streak == 1)
         #expect(snapshot.playedToday)
-        #expect(snapshot.todayCategory == "Memory")
+        #expect(snapshot.todayCategory == "Bahrain")
         #expect(snapshot.questionCount == 5)
     }
 

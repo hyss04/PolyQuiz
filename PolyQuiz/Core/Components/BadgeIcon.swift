@@ -8,6 +8,7 @@
 
 import SwiftUI
 
+/// Round badge picture, grey while it is locked.
 struct BadgeIcon: View {
     let badge: Badge
     var size: CGFloat = 52
@@ -17,11 +18,11 @@ struct BadgeIcon: View {
             Circle()
                 .fill(badge.isUnlocked ? Theme.cyan : Theme.muted.opacity(0.6))
             Circle()
-                .stroke(Theme.ink, lineWidth: Theme.border)
+                .stroke(Theme.outline, lineWidth: Theme.border)
 
             Image(systemName: badge.isUnlocked ? badge.icon : "lock")
                 .font(.system(size: size * 0.4))
-                .foregroundStyle(badge.isUnlocked ? Theme.ink : Color.secondary)
+                .foregroundStyle(badge.isUnlocked ? Theme.navy : Color.secondary)
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)

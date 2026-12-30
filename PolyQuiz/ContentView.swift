@@ -7,6 +7,7 @@
 
 import SwiftUI
 
+/// First view of the app: shows log in, the banned or pending screen, or the tabs.
 struct ContentView: View {
     @State private var session = SessionStore()
     @State private var welcomeMode: AuthMode = .signUp
@@ -20,6 +21,12 @@ struct ContentView: View {
 
             case .signedOut:
                 WelcomeView(mode: welcomeMode)
+
+            case .signedIn(let user) where user.isBanned:
+                AccountBannedView(onLogOut: {
+                    welcomeMode = .logIn
+                    session.logOut()
+                })
 
             case .signedIn(let user) where user.status == .pending:
                 AccountPendingView(
@@ -60,6 +67,7 @@ extension AppAppearance {
     }
 }
 
+/// Logo shown while the app checks who is logged in.
 private struct LoadingView: View {
     var body: some View {
         Image(.logo)
@@ -72,50 +80,39 @@ private struct LoadingView: View {
     }
 }
 
-/// The app after logging in: the five tabs from the Figma, with Admin in place of Ranks for Admin accounts.
-/// Admin is a TEMPORARY placeholder until its owner's screens are ready.
+/// The app after logging in: the five tabs from the Figma, the same for every role.
+/// Admins open their dashboard from Home.
 enum AppTab: Hashable {
-    case home, practice, rooms, ranks, profile, admin
+    case home, practice, rooms, ranks, profile
 }
 
+/// The five tabs, the same for every role.
 private struct MainTabView: View {
     /// Practice, badges and XP state. Its `selectedTab` drives the tab bar, so badge buttons can switch tabs.
     @State private var practice = AppSessionStore()
     /// The category Practice should open, set by Home and Profile buttons.
     @State private var practiceRequest: PracticeRequest?
-    @State private var showsAIGenerator = false
     @Environment(SessionStore.self) private var session
 
     var body: some View {
         TabView(selection: $practice.selectedTab) {
             Tab("Home", systemImage: "house", value: .home) {
-                HomeView(onOpen: { practice.selectedTab = $0 }, onPractice: openPractice)
-                    .safeAreaInset(edge: .bottom) {
-                        if canCreateQuizzes {
-                            Button("Generate Quiz with AI", systemImage: "sparkles") { showsAIGenerator = true }
-                                .buttonStyle(PrimaryButtonStyle())
-                                .padding(.horizontal, 20)
-                                .padding(.bottom, 8)
-                        }
-                    }
+                HomeView(onOpen: { practice.selectedTab = $0 },
+                         onPlayHub: { request in
+                             practice.playRequest = request
+                             practice.selectedTab = .rooms
+                         },
+                         onPractice: openPractice)
             }
             Tab("Practice", systemImage: "list.bullet.rectangle", value: .practice) {
                 PracticeTab(request: $practiceRequest)
             }
             Tab("Rooms", systemImage: "door.left.hand.open", value: .rooms) {
                 // Jaffar's Rooms (Feature 3) and Tournaments (Feature 9)
-                PlayHubView(canHost: [.ChallengeHost, .Admin].contains(session.user?.userRole))
+                PlayHubView(canHost: session.user?.userRole.canHostTournaments == true, request: $practice.playRequest)
             }
-            if session.user?.userRole == .Admin {
-                Tab("Admin", systemImage: "checkmark.shield", value: .admin) {
-                    NavigationStack {
-                        ReviewDashboardView(onLogout: { session.logOut() })
-                    }
-                }
-            } else {
-                Tab("Ranks", systemImage: "chart.bar", value: .ranks) {
-                    PolyLeaderboardView()
-                }
+            Tab("Ranks", systemImage: "chart.bar", value: .ranks) {
+                PolyLeaderboardView()
             }
             Tab("Profile", systemImage: "person", value: .profile) {
                 ProfileView(onPlay: openPractice)
@@ -124,38 +121,23 @@ private struct MainTabView: View {
         .tint(Color.navyLink)   // navy, cyan in dark mode
         .environment(practice)
         .onAppear { if let id = session.user?.id { practice.restore(for: id) } }
-        .fullScreenCover(isPresented: $showsAIGenerator) { PolyAIGeneratorView() }
+        .task { await watchBadges() }
     }
 
-    /// Only Quiz Creators can save quizzes; admins review them.
-    private var canCreateQuizzes: Bool {
-        session.user?.userRole == .QuizCreator
+    /// Badge progress follows the player's saved games, live, whichever tab is open.
+    private func watchBadges() async {
+        guard let id = session.user?.id else { return }
+        practice.restore(for: id)
+        do {
+            for try await results in ProfileService().resultsUpdates(for: id) {
+                practice.updateBadges(from: results)
+            }
+        } catch {}      // badges keep their last progress
     }
 
     private func openPractice(_ request: PracticeRequest?) {
         practiceRequest = request
         practice.selectedTab = .practice
-    }
-}
-
-private struct ComingSoonView: View {
-    let title: String
-    let owner: String
-    var detail: String?
-    @Environment(SessionStore.self) private var session
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HeaderBand(title: title)
-            Spacer()
-            StatusMessage(icon: "hammer", iconColor: Theme.ink, fill: Theme.highlight,
-                          title: title == "Home" ? "Hi, \(session.user?.name ?? "there")" : "Coming soon",
-                          message: [detail, owner].compactMap(\.self).joined(separator: "\n"))
-            Spacer()
-        }
-        .padding(.bottom, 24)
-        .frame(maxWidth: .infinity)
-        .background(Theme.background)
     }
 }
 

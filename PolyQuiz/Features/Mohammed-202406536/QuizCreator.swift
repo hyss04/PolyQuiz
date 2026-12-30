@@ -8,11 +8,9 @@
 import SwiftUI
 import PhotosUI
 
+/// The categories a quiz can have.
 enum CreatorCategory: String, CaseIterable, Identifiable, Codable {
     // the same names as QuizCategory.all and Rooms, so approved quizzes are found there
-    case reasoning = "Reasoning"
-    case memory = "Memory"
-    case language = "Language"
     case general = "General Knowledge"
     case bahrain = "Bahrain"
     case science = "Science"
@@ -20,6 +18,7 @@ enum CreatorCategory: String, CaseIterable, Identifiable, Codable {
     var id: Self { self }
 }
 
+/// How hard the quiz is.
 enum CreatorDifficulty: String, CaseIterable, Identifiable, Codable {
     case easy = "Easy"
     case medium = "Medium"
@@ -28,6 +27,7 @@ enum CreatorDifficulty: String, CaseIterable, Identifiable, Codable {
     var id: Self { self }
 }
 
+/// One question of a quiz.
 struct CreatorQuestion: Identifiable, Codable, Hashable {
     var id = UUID().uuidString
     var text: String
@@ -38,6 +38,16 @@ struct CreatorQuestion: Identifiable, Codable, Hashable {
     var isFlagged = false              // flagged questions are not used in games
 }
 
+extension CreatorQuestion {
+    /// A question made by the AI Generator.
+    init(_ question: PolyGeneratedQuestion) {
+        self.init(id: question.id.uuidString, text: question.prompt, options: question.options,
+                  correctIndex: question.correctIndex,
+                  explanation: question.explanation.isEmpty ? nil : question.explanation)
+    }
+}
+
+/// A quiz that is not finished yet.
 struct CreatorDraft: Identifiable, Codable, Hashable {
     var id = UUID().uuidString
     var name: String
@@ -48,6 +58,7 @@ struct CreatorDraft: Identifiable, Codable, Hashable {
     var isAIGenerated = false          // shows the "AI-generated" badge to the admin
 }
 
+/// The screen where a quiz is created or edited.
 struct QuizCreator: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -60,8 +71,10 @@ struct QuizCreator: View {
     @State private var questions: [CreatorQuestion]
 
     @State private var showingQuestionSheet = false
+    @State private var showingAIGenerator = false
     @State private var editingQuestion: CreatorQuestion?
     @State private var isSubmitting = false
+    @Environment(SessionStore.self) private var session: SessionStore?     // nil in previews
     @State private var isSent: Bool            // waiting for the admin, so nothing can be changed
     @State private var isAIGenerated: Bool
     @State private var showErrors = false
@@ -120,20 +133,31 @@ struct QuizCreator: View {
                 }
             }
             .presentationDetents([.large])
+            .presentationBackground(Theme.sheet)
+        }
+        .fullScreenCover(isPresented: $showingAIGenerator) {
+            PolyAIGeneratorView { generated in
+                questions += generated.map { CreatorQuestion($0) }
+                isAIGenerated = true
+            }
         }
     }
 
     private var submitButton: some View {
         Button(submitTitle, action: submit)
-            .buttonStyle(QuizButtonStyle(fill: isSent ? Theme.muted : Theme.navy,
+            .buttonStyle(QuizButtonStyle(fill: isSent ? Theme.muted : Theme.action,
                                          textColor: isSent ? Theme.ink : .white))
             .disabled(isSubmitting || isSent)
     }
 
+    /// Admins review quizzes, so their own are published at once.
+    private var isAdmin: Bool { session?.user?.userRole == .Admin }
+
     private var submitTitle: String {
-        if isSent { return "Sent to admin" }
+        if isSent { return isAdmin ? "Published" : "Sent to admin" }
         if isSubmitting { return "Submitting..." }
-        return onSave == nil ? "Submit for Admin Review" : "Save Changes"
+        guard onSave == nil else { return "Save Changes" }
+        return isAdmin ? "Publish Quiz" : "Submit for Admin Review"
     }
 
     private var titleMissing: Bool { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -141,6 +165,7 @@ struct QuizCreator: View {
     /// Rooms can only play questions with options, so "Type answer" does not count.
     private var tooFewQuestions: Bool { questions.filter { $0.options.count >= 2 }.count < 5 }
 
+    /// Sends the quiz to an admin, or shows what is missing.
     private func submit() {
         guard !titleMissing, !tooFewQuestions else {
             withAnimation { showErrors = true }
@@ -157,9 +182,11 @@ struct QuizCreator: View {
         isSubmitting = true
         Task {
             do {
-                try await CreatorQuizStore.submit(draft)
+                try await CreatorQuizStore.submit(draft, publishNow: isAdmin)
                 isSent = true
-                banner = GameBanner(title: "Quiz submitted", message: "You can follow its status in My Quizzes.")
+                banner = isAdmin
+                    ? GameBanner(title: "Quiz published", message: "Players can choose it now.")
+                    : GameBanner(title: "Quiz submitted", message: "You can follow its status in My Quizzes.")
             } catch {
                 banner = GameBanner(title: "Could not submit", message: error.localizedDescription, style: .error)
             }
@@ -167,6 +194,7 @@ struct QuizCreator: View {
         }
     }
 
+    /// The name of the quiz.
     private var titleField: some View {
         field("Title") {
             TextField("Quiz title", text: $name)
@@ -178,6 +206,7 @@ struct QuizCreator: View {
         }
     }
 
+    /// Menu with the categories.
     private var categoryField: some View {
         field("Category") {
             Menu {
@@ -200,6 +229,7 @@ struct QuizCreator: View {
         }
     }
 
+    /// Easy, Medium or Hard.
     private var difficultyField: some View {
         field("Difficulty") {
             HStack(spacing: 8) {
@@ -207,11 +237,11 @@ struct QuizCreator: View {
                     Button { difficulty = level } label: {
                         Text(level.rawValue)
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(difficulty == level ? Theme.surface : Theme.ink)
+                            .foregroundStyle(difficulty == level ? Theme.onSelected : Theme.ink)
                             .padding(.horizontal, 16)
                             .frame(minHeight: 36)
-                            .background(difficulty == level ? Theme.ink : Theme.surface, in: Capsule())
-                            .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+                            .background(difficulty == level ? Theme.selected : Theme.surface, in: Capsule())
+                            .overlay(Capsule().stroke(Theme.outline, lineWidth: Theme.border))
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(difficulty == level ? .isSelected : [])
@@ -220,6 +250,7 @@ struct QuizCreator: View {
         }
     }
 
+    /// The questions so far, and a hint when there are too few.
     private var questionsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -262,9 +293,9 @@ struct QuizCreator: View {
     }
 
     private var statusBadge: some View {
-        CreatorBadge(text: isSent ? "Pending review" : "Draft",
-                  fill: isSent ? Theme.warning : Theme.surface,
-                  textColor: isSent ? .black : Theme.ink)
+        CreatorBadge(text: isSent ? (isAdmin ? "Live" : "Pending review") : "Draft",
+                  fill: isSent ? (isAdmin ? Theme.success : Theme.warning) : Theme.surface,
+                  textColor: isSent ? (isAdmin ? .white : .black) : Theme.ink)
     }
 
     private func errorLabel(_ text: String) -> some View {
@@ -273,6 +304,7 @@ struct QuizCreator: View {
             .foregroundStyle(Theme.danger)
     }
 
+    /// One question in the list, with Edit and Delete.
     private func questionRow(index: Int, question: CreatorQuestion) -> some View {
         let kind = question.options == ["True", "False"]
             ? "True / False"
@@ -315,9 +347,10 @@ struct QuizCreator: View {
         .padding(.vertical, 6)
         .background(Theme.surface, in: .rect(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8)
-            .stroke(Theme.ink, lineWidth: Theme.border))
+            .stroke(Theme.outline, lineWidth: Theme.border))
     }
 
+    /// Add a question by hand or with AI.
     private var actionButtons: some View {
         HStack(spacing: 12) {
             Button("+ Add Question") {
@@ -326,19 +359,19 @@ struct QuizCreator: View {
             }
             .buttonStyle(.quizSecondary)
 
-            Button("Generate with AI") {
-            }
-            .buttonStyle(QuizButtonStyle(fill: Theme.cyan, textColor: Theme.ink))
+            Button("Generate with AI") { showingAIGenerator = true }
+                .buttonStyle(QuizButtonStyle(fill: Theme.cyan, textColor: Theme.navy))
         }
     }
 
+    /// Seconds the player gets for each question.
     private var timeSlider: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Time per question: \(seconds)s")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Slider(value: $secondsPerQuestion, in: 10...60, step: 5)
-                .tint(Theme.navy)
+                .tint(Theme.action)
                 .accessibilityLabel("Time per question")
                 .accessibilityValue("\(seconds) seconds")
         }
@@ -352,6 +385,7 @@ struct QuizCreator: View {
     }
 }
 
+/// The three kinds of question.
 enum CreatorQuestionType: String, CaseIterable, Identifiable {
     case multipleChoice = "Multiple choice"
     case trueFalse = "True / False"
@@ -360,6 +394,7 @@ enum CreatorQuestionType: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+/// Sheet where one question is written or changed.
 struct AddQuestionView: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -395,6 +430,7 @@ struct AddQuestionView: View {
         _explanation = State(initialValue: editing?.explanation ?? "")
     }
 
+    /// True when the question can be played.
     private var isValid: Bool {
         guard !questionText.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
 
@@ -456,9 +492,9 @@ struct AddQuestionView: View {
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                        .foregroundStyle(type == item ? Theme.surface : Theme.ink)
+                        .foregroundStyle(type == item ? Theme.onSelected : Theme.ink)
                         .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(type == item ? Theme.ink : .clear,
+                        .background(type == item ? Theme.selected : .clear,
                                     in: .rect(cornerRadius: 10))
                         .contentShape(.rect)
                 }
@@ -469,7 +505,7 @@ struct AddQuestionView: View {
         .padding(2)
         .background(Theme.ink.opacity(0.1), in: .rect(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12)
-            .stroke(Theme.ink, lineWidth: Theme.border))
+            .stroke(Theme.outline, lineWidth: Theme.border))
     }
 
     // MARK: - Sections
@@ -482,6 +518,7 @@ struct AddQuestionView: View {
         }
     }
 
+    /// Four options; one is marked as correct.
     private var multipleChoiceSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             label("Options (select the correct one)")
@@ -502,6 +539,7 @@ struct AddQuestionView: View {
         }
     }
 
+    /// Choose True or False.
     private var trueFalseSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             label("Correct answer")
@@ -532,6 +570,7 @@ struct AddQuestionView: View {
         }
     }
 
+    /// Optional explanation and picture.
     private var extrasSection: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
@@ -544,10 +583,10 @@ struct AddQuestionView: View {
                 Label(imageData == nil ? "Add image (optional)" : "Change image",
                       systemImage: "photo")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.navy)
+                    .foregroundStyle(Color.navyLink)
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .overlay(RoundedRectangle(cornerRadius: 8)
-                        .stroke(Theme.navy, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+                        .stroke(Color.navyLink, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -567,6 +606,7 @@ struct AddQuestionView: View {
         }
     }
 
+    /// Add (or Save) and Cancel.
     private var actionButtons: some View {
         VStack(spacing: 10) {
             Button(editing == nil ? "Add" : "Save", action: save)
@@ -591,6 +631,7 @@ struct AddQuestionView: View {
             .foregroundStyle(isOn ? Theme.navy : Theme.ink)
     }
 
+    /// Gives the finished question back to the quiz.
     private func save() {
         let isTrueFalse = type == .trueFalse
         let isTyped = type == .typeAnswer
@@ -614,6 +655,7 @@ struct AddQuestionView: View {
         dismiss()
     }
 
+    /// Loads the chosen picture and makes it small enough for Firestore.
     private func loadImage(from item: PhotosPickerItem?) {
         guard let item else { return }
 
@@ -630,10 +672,12 @@ struct AddQuestionView: View {
     }
 }
 
+/// White box with a border, blue when selected.
 private struct BorderedBox: ViewModifier {
     var isSelected = false
     var isError = false
 
+    /// Padding, fill and border.
     func body(content: Content) -> some View {
         content
             .padding(12)
@@ -644,15 +688,17 @@ private struct BorderedBox: ViewModifier {
                 }
             }
             .overlay(RoundedRectangle(cornerRadius: 8)
-                .stroke(isError ? Theme.danger : Theme.ink, lineWidth: Theme.border))
+                .stroke(isError ? Theme.danger : Theme.outline, lineWidth: Theme.border))
     }
 }
 
+/// The buttons of the quiz screens.
 private struct QuizButtonStyle: ButtonStyle {
     var fill: Color
     var textColor: Color
     @Environment(\.isEnabled) private var isEnabled
 
+    /// Pressed and disabled buttons look lighter.
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.semibold))
@@ -660,17 +706,17 @@ private struct QuizButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 48)
             .background(fill, in: .rect(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10)
-                .stroke(Theme.ink, lineWidth: Theme.border))
+                .stroke(Theme.outline, lineWidth: Theme.border))
             .background(RoundedRectangle(cornerRadius: 10)
-                .fill(Theme.ink)
+                .fill(Theme.shadow)
                 .offset(x: 3, y: 4))
             .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.5)
     }
 }
 
 private extension ButtonStyle where Self == QuizButtonStyle {
-    static var quizPrimary: QuizButtonStyle { .init(fill: Theme.navy, textColor: .white) }
-    static var quizSecondary: QuizButtonStyle { .init(fill: Theme.surface, textColor: Theme.navy) }
+    static var quizPrimary: QuizButtonStyle { .init(fill: Theme.action, textColor: .white) }
+    static var quizSecondary: QuizButtonStyle { .init(fill: Theme.surface, textColor: .navyLink) }
 }
 
 #Preview("Create Quiz") {

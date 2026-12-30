@@ -11,6 +11,7 @@ import Observation
 /// State of the Notifications screen (MVVM).
 @Observable
 final class NotificationsViewModel {
+    /// All or only unread.
     enum Filter: Hashable { case all, unread }
 
     private(set) var notifications: [AppNotification] = []
@@ -27,6 +28,7 @@ final class NotificationsViewModel {
         filter == .all ? notifications : notifications.filter { !$0.isRead }
     }
 
+    /// Loads the notifications once.
     func load(for uid: String) async {
         guard !isLoading else { return }
         isLoading = true

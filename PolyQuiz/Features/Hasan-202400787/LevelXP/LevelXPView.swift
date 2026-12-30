@@ -17,6 +17,7 @@ struct LevelXPScreen: View {
     }
 }
 
+/// The player's level, how to earn XP and what each level unlocks.
 struct LevelXPView: View {
     let progress: XPRules.Progress
 
@@ -57,6 +58,7 @@ struct LevelXPView: View {
         .background(Theme.background)
     }
 
+    /// Level, XP and the bar to the next level.
     private var levelCard: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             HStack(alignment: .firstTextBaseline) {
@@ -83,16 +85,17 @@ struct LevelXPView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// One reward and the level it needs.
     private func unlockRow(_ unlock: XPRules.Unlock) -> some View {
         let isUnlocked = unlock.level <= progress.level
 
         return HStack(spacing: Theme.Spacing.sm) {
             ZStack {
                 Circle().fill(isUnlocked ? Theme.cyan : Theme.muted.opacity(0.6))
-                Circle().stroke(Theme.ink, lineWidth: Theme.border)
+                Circle().stroke(Theme.outline, lineWidth: Theme.border)
                 Image(systemName: isUnlocked ? "checkmark" : "lock")
                     .font(.caption.bold())
-                    .foregroundStyle(isUnlocked ? Theme.ink : Color.secondary)
+                    .foregroundStyle(isUnlocked ? Theme.navy : Color.secondary)
             }
             .frame(width: 28, height: 28)
 

@@ -19,15 +19,17 @@ import Observation
 import FirebaseAuth
 import FirebaseFirestore
 
+/// Who is logged in. Every screen reads it with `@Environment`.
 @Observable
 final class SessionStore {
+    /// The three states the app can start in.
     enum State: Equatable {
         case loading        // checking whether someone is already logged in
         case signedOut
         case signedIn(User)
     }
 
-    private(set) var state: State = .loading
+    private(set) var state: State = .loading { didSet { watchProfile() } }
 
     /// The logged-in user, or nil when nobody is logged in.
     var user: User? {
@@ -38,6 +40,8 @@ final class SessionStore {
     private let auth = Auth.auth()
     private let users = Firestore.firestore().collection("users")
     private var listener: AuthStateDidChangeListenerHandle?
+    @ObservationIgnored private var profileListener: ListenerRegistration?
+    @ObservationIgnored private var watchedID: String?
 
     /// True while signUp / logIn are running, so the listener below doesn't load the
     /// profile a second time (or before sign-up has saved it).
@@ -106,6 +110,7 @@ final class SessionStore {
     /// A pending Quiz Creator / Challenge Host can start playing straight away as a Player.
     func continueAsPlayer() async throws {
         guard var user else { return }
+        user.requestedRole = user.userRole      // the admin can still approve it while they play
         user.userRole = .Player
         user.status = .approved
         try await save(user)
@@ -122,6 +127,17 @@ final class SessionStore {
         user.favouriteCategories = favouriteCategories
         user.PFP = photoURL
         try await save(user)
+        state = .signedIn(user)
+    }
+
+    /// Asks the admins for a bigger role, or takes the request back (nil). The role itself only
+    /// changes when an admin approves it: the Firestore rules don't let users change their own role.
+    func requestRole(_ role: UserRole?) async throws {
+        guard var user else { return }
+        let document = users.document(user.id)
+        let value: Any = role?.rawValue ?? FieldValue.delete()
+        try await withTimeout(seconds: 10) { try await document.updateData(["requestedRole": value]) }
+        user.requestedRole = role
         state = .signedIn(user)
     }
 
@@ -183,6 +199,24 @@ final class SessionStore {
 
     // MARK: - Firestore
 
+    /// Follows my own users/{uid} document, so a new role, an approval or a suspension by an
+    /// admin works straight away, without logging in again.
+    private func watchProfile() {
+        guard watchedID != user?.id else { return }
+        profileListener?.remove()
+        profileListener = nil
+        watchedID = user?.id
+        guard let id = watchedID else { return }
+        profileListener = users.document(id).addSnapshotListener { [weak self] snapshot, _ in
+            guard let self, let snapshot, snapshot.exists,
+                  !snapshot.metadata.isFromCache, !snapshot.metadata.hasPendingWrites,
+                  let latest = try? snapshot.data(as: User.self),
+                  let user = self.user, user.id == id, latest != user else { return }
+            self.state = .signedIn(latest)
+        }
+    }
+
+    /// Writes the profile to `users/{uid}`.
     private func save(_ user: User) async throws {
         var data = try Firestore.Encoder().encode(user)
         // Merge, so fields other screens keep on this document (publicStats) survive.
@@ -221,6 +255,7 @@ final class SessionStore {
         return user
     }
 
+    /// Runs after every log in and log out, and loads the profile.
     private func handleAuthChange(_ firebaseUser: FirebaseAuth.User?) async {
         guard let firebaseUser else {
             state = .signedOut
@@ -281,6 +316,7 @@ private final class FinishFlag {
 
 /// What went wrong, in words the user understands, and which field it belongs to.
 struct AuthProblem {
+    /// The text field an error belongs to.
     enum Field { case email, password, none }
 
     let field: Field

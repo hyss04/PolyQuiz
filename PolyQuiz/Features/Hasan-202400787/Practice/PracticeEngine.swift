@@ -9,6 +9,7 @@
 
 import Foundation
 
+/// The rules of practice: the next level and the XP.
 enum PracticeEngine {
     /// 80% or more correct moves the player up a level ("80%+ levels up").
     static let levelUpThreshold = 0.8

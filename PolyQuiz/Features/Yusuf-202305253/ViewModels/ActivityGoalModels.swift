@@ -18,6 +18,7 @@ struct CalendarDay: Identifiable, Hashable {
     var level: Int { min(games, 3) }
 }
 
+/// Works out the month grid and the games of each day.
 enum ActivityCalendar {
     /// The days of `month`, with nil for the empty cells before day 1 so the grid
     /// starts on the right weekday.

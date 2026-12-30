@@ -48,6 +48,18 @@ struct GameRecorderTests {
         #expect(GameResult.place(myScore: 450, allScores: [450]) == nil)
     }
 
+    @Test("Room points are kept, and games saved without them still open")
+    func points() throws {
+        var result = GameResult(category: "Science", difficulty: "Easy", answers: answers, place: 1, points: 137)
+        let decoded = try JSONDecoder().decode(GameResult.self, from: JSONEncoder().encode(result))
+        #expect(decoded.points == 137)
+
+        result.points = nil     // saved the same way as an older game: no "points" at all
+        let data = try JSONEncoder().encode(result)
+        #expect(!String(decoding: data, as: UTF8.self).contains("\"points\""))
+        #expect(try JSONDecoder().decode(GameResult.self, from: data).points == nil)
+    }
+
     @Test("The game is saved for the logged-in player")
     func saves() async {
         var saved: [(GameResult, String)] = []

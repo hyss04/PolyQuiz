@@ -32,6 +32,7 @@ struct DailyChallengeScreen: View {
     }
 }
 
+/// Today's challenge and the days of this week.
 struct DailyChallengeView: View {
     let streakDays: Int
     /// Monday to Sunday: true = completed that day.
@@ -109,6 +110,7 @@ struct DailyChallengeView: View {
         completedDays.indices.contains(index) && completedDays[index]
     }
 
+    /// One day of the week, filled when it was done.
     private func dayCircle(letter: String, isDone: Bool) -> some View {
         VStack(spacing: Theme.Spacing.xs) {
             ZStack {
@@ -128,6 +130,7 @@ struct DailyChallengeView: View {
         }
     }
 
+    /// Explains when the next challenge starts.
     private var infoCard: some View {
         HStack(alignment: .top, spacing: Theme.Spacing.sm) {
             Image(systemName: "clock")

@@ -22,6 +22,7 @@ final class HomeViewModel {
     /// Number of questions in the daily challenge (as in the Figma).
     static let dailyQuestionCount = 5
 
+    /// Loads the games and the unread notifications together.
     func load(for user: User) async {
         do {
             async let games = service.loadResults(for: user)
@@ -86,7 +87,9 @@ final class HomeViewModel {
     /// the same for the whole day and a different one tomorrow.
     static func dailyCategory(favourites: [String], on date: Date = .now,
                               calendar: Calendar = .current) -> String {
-        let pool = favourites.isEmpty ? QuizCategory.all : favourites
+        // favourites chosen before a category was removed from the app are skipped
+        let current = favourites.filter(QuizCategory.all.contains)
+        let pool = current.isEmpty ? QuizCategory.all : current
         let day = calendar.ordinality(of: .day, in: .era, for: date) ?? 0
         return pool[day % pool.count]
     }
@@ -96,6 +99,7 @@ final class HomeViewModel {
 /// If they haven't played yet today, yesterday still counts, so the streak isn't lost
 /// until the day is over.
 enum Streak {
+    /// Days in a row with a game. Today may still be missing.
     static func days(playedOn dates: [Date], today: Date = .now, calendar: Calendar = .current) -> Int {
         let playedDays = Set(dates.map { calendar.startOfDay(for: $0) })
         var day = calendar.startOfDay(for: today)
@@ -132,14 +136,6 @@ enum Streak {
 /// Icon for each quiz category (SF Symbols), used on Home.
 enum CategoryIcon {
     static func name(for category: String) -> String {
-        switch category {
-        case "Reasoning":         "brain"
-        case "Memory":            "book"
-        case "Language":          "globe"
-        case "General Knowledge": "lightbulb"
-        case "Bahrain":           "mappin.and.ellipse"
-        case "Science":           "flask"
-        default:                  "questionmark.circle"
-        }
+        QuizCategory(rawValue: category)?.icon ?? "questionmark.circle"
     }
 }

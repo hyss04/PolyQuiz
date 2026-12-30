@@ -26,6 +26,7 @@ enum CloudinaryConfig {
     static var isSetUp: Bool { !cloudName.isEmpty && !uploadPreset.isEmpty }
 }
 
+/// What can go wrong, in words the user understands.
 enum PhotoUploadError: LocalizedError {
     case notSetUp
     case server(String)
@@ -45,6 +46,7 @@ enum PhotoUploadError: LocalizedError {
 struct CloudinaryUploader: PhotoUploading {
     var session: URLSession = .shared
 
+    /// Sends the photo to Cloudinary and returns its address.
     func upload(jpeg: Data, for uid: String) async throws -> URL {
         guard CloudinaryConfig.isSetUp,
               let endpoint = URL(string: "https://api.cloudinary.com/v1_1/\(CloudinaryConfig.cloudName)/image/upload")
@@ -74,10 +76,12 @@ struct CloudinaryUploader: PhotoUploading {
 
     /// The parts of Cloudinary's JSON reply the app needs.
     private struct Reply: Decodable {
+        /// Cloudinary's error message.
         struct Problem: Decodable { let message: String }
         let secureURL: String?
         let error: Problem?
 
+        /// The names Cloudinary uses.
         enum CodingKeys: String, CodingKey {
             case secureURL = "secure_url"
             case error

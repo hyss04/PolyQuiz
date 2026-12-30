@@ -21,6 +21,7 @@ struct PlannedReminder: Equatable {
 /// A reminder is planned for each of the next `days` days at the chosen time,
 /// except today when the player has already played or the time has passed.
 enum ReminderPlanner {
+    /// The reminders for the next days. Skips today if the player already played.
     static func plan(now: Date, hour: Int, minute: Int, playedToday: Bool, streak: Int,
                      favourites: [String], weekly: (played: Int, goal: Int)? = nil,
                      days: Int = 7, calendar: Calendar = .current) -> [PlannedReminder] {

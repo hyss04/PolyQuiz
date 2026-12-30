@@ -49,8 +49,8 @@ struct RoomTests {
     }
 
     @Test func sameRoomCodeGivesSameQuestions() {
-        let first = QuestionBank.questions(category: .science, count: 5, seed: "K7Q2")
-        let second = QuestionBank.questions(category: .science, count: 5, seed: "K7Q2")
+        let first = QuestionBank.questions(category: .science, difficulty: .medium, count: 5, seed: "K7Q2")
+        let second = QuestionBank.questions(category: .science, difficulty: .medium, count: 5, seed: "K7Q2")
         #expect(first.map(\.text) == second.map(\.text))
         #expect(first.count == 5)
     }
@@ -67,5 +67,30 @@ struct RoomTests {
         #expect(flow.path.isEmpty)
         #expect(flow.errorTitle == "Room closed")
         #expect(flow.errorMessage != nil)
+    }
+
+    @Test func playersWithTheSameNameAreNotMixedUp() {
+        let me = RoomPlayer(id: "me", name: "Ali", score: 100)
+        let other = RoomPlayer(id: "other", name: "Ali", score: 300)
+        var room = Room.sampleToJoin
+        room.players = [other, me]
+        let lobby = LobbyViewModel(room: room, myName: "Ali", myID: "me")
+        #expect(lobby.isMe(me))
+        #expect(!lobby.isMe(other))
+        #expect(lobby.me?.score == 100)
+    }
+
+    @Test func aTournamentPlayerIsFoundByIDNotByName() {
+        var tournament = Tournament.hostedSamples[0]
+        tournament.status = .live
+        tournament.playedRounds = 0
+        tournament.players = [TournamentPlayer(id: "other", name: "Ali", roundScores: [500])]
+        let model = TournamentsViewModel(tournaments: [tournament], myName: "Ali")
+        model.myID = "me"
+        #expect(!model.isJoined(tournament))
+
+        tournament.players.append(TournamentPlayer(id: "me", name: "Ali"))
+        #expect(model.isJoined(tournament))
+        #expect(!model.hasPlayedCurrentRound(tournament))       // only the other Ali has played
     }
 }

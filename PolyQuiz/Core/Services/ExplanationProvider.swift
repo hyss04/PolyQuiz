@@ -9,6 +9,7 @@
 
 import Foundation
 
+/// What the explanation card shows.
 enum ExplanationState: Equatable {
     case idle
     case loading
@@ -16,6 +17,7 @@ enum ExplanationState: Equatable {
     case unavailable
 }
 
+/// Where the explanation of an answer comes from.
 protocol ExplanationProvider {
     func explanation(for question: QuizQuestion, selectedAnswer: String?) async throws -> String
 }

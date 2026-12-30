@@ -7,6 +7,7 @@
 
 import Foundation
 
+/// One question made by the AI, before it is added to a quiz.
 struct PolyGeneratedQuestion: Identifiable, Equatable {
     let id: UUID
     var prompt: String
@@ -35,6 +36,7 @@ struct PolyGeneratedQuestion: Identifiable, Equatable {
     }
 }
 
+/// What the screen shows: the form, loading, the questions or an error.
 enum AIGeneratorPhase: Equatable {
     case setup
     case generating

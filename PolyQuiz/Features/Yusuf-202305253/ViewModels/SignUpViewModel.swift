@@ -13,6 +13,7 @@ import Observation
 extension UserRole {
     static let selectableForSignUp: [UserRole] = [.Player, .QuizCreator, .ChallengeHost]
 
+    /// Name of the role in the app.
     var title: String {
         switch self {
         case .Player:        "Player"
@@ -21,6 +22,18 @@ extension UserRole {
         case .Admin:         "Admin"
         }
     }
+
+    /// Icon of the role.
+    var icon: String {
+        switch self {
+        case .Player:        "gamecontroller"
+        case .QuizCreator:   "square.and.pencil"
+        case .ChallengeHost: "trophy"
+        case .Admin:         "checkmark.shield"
+        }
+    }
+
+    static let ladderText = "Quiz Creators make quizzes. Challenge Hosts make quizzes and tournaments. An admin approves each request, and you can keep playing while you wait."
 
     /// Quiz Creator and Challenge Host accounts wait for an admin before they can be used.
     var needsAdminApproval: Bool {

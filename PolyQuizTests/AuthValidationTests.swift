@@ -66,6 +66,8 @@ struct AuthValidationTests {
     @Test func termsHaveContent() {
         #expect(TermsOfService.sections.count >= 6)
         #expect(TermsOfService.sections.allSatisfy { !$0.text.isEmpty })
+        // The terms are for users, so they don't name the services behind the app.
+        #expect(TermsOfService.sections.allSatisfy { !$0.text.contains("Firebase") && !$0.text.contains("Cloudinary") })
     }
 
     @Test func errorClearsOnlyWhenTextChanges() {

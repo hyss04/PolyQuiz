@@ -46,6 +46,28 @@ struct LeaderboardTests {
         #expect(score.points(period: .monthly, category: nil, now: date(2027, 1, 5)) == 0)
     }
 
+    @Test func speedBonusBreaksATie() {
+        // Both players answered 5 questions correctly in the same room; one was faster.
+        var fast = game("Bahrain", 5), slow = game("Bahrain", 5)
+        fast.points = 700
+        slow.points = 610
+        let ranked = LeaderboardPlayer.ranked([player("slow", [slow]), player("fast", [fast])], period: .weekly,
+                                              category: nil, currentUserID: "slow", friendIDs: [])
+        #expect(ranked.map(\.id) == ["fast", "slow"])
+        #expect(ranked.map(\.points) == [700, 610])
+        #expect(ranked.map(\.rank) == [1, 2])
+    }
+
+    @Test func gamesWithoutPointsCountCorrectAnswers() {
+        var room = game("Bahrain", 5)
+        room.points = 640
+        #expect(LeaderboardScore(results: [room, game("Bahrain", 3)]).points(period: .allTime, category: "Bahrain") == 940)
+        // A room game with every answer wrong earned 0.
+        var lost = game("Science", 0)
+        lost.points = 0
+        #expect(LeaderboardScore(results: [lost]).points(period: .allTime, category: nil) == 0)
+    }
+
     @Test func rankingSharesTiesAndHidesPrivatePlayers() {
         let players = [player("a", [game("Bahrain", 5)]), player("b", [game("Science", 9)]),
                        player("c", [game("Science", 5)]), player("d", []),

@@ -25,6 +25,7 @@ enum ProfileRoute: Hashable {
     case publicProfile(String)      // user id
     case mistakes
     case recap
+    case badges
 }
 
 // MARK: - Profile
@@ -36,6 +37,8 @@ struct ProfileView: View {
     var onPlay: (PracticeRequest?) -> Void = { _ in }
 
     @Environment(SessionStore.self) private var session
+    /// Badges, their progress and the pinned ones.
+    @Environment(AppSessionStore.self) private var app
     @State private var profile = ProfileViewModel()
     @State private var settings = SettingsViewModel()
     @State private var path: [ProfileRoute] = []
@@ -111,6 +114,7 @@ struct ProfileView: View {
         }
     }
 
+    /// Photo, name and favourites.
     private func identity(for user: User) -> some View {
         VStack(spacing: 6) {
             ProfileAvatar(initial: user.initial, photoURL: user.PFP, size: 88)
@@ -119,9 +123,9 @@ struct ProfileView: View {
                 .font(.title2.bold())
                 .foregroundStyle(Theme.ink)
                 .multilineTextAlignment(.center)
-            Text(user.favouriteCategories.isEmpty
+            Text(user.currentFavourites.isEmpty
                  ? "No favourite categories yet"
-                 : "Favourites: \(user.favouriteCategories.joined(separator: ", "))")
+                 : "Favourites: \(user.currentFavourites.joined(separator: ", "))")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -195,16 +199,39 @@ struct ProfileView: View {
                          mostPlayed: profile.mostPlayedCategory ?? "–")
     }
 
+    /// Up to five badges; a tap opens all of them.
     private var badges: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionTitle("Badges")
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 56, maximum: 72), spacing: 16)],
-                      alignment: .leading, spacing: 16) {
-                ForEach(profile.badges) { BadgeCircle(badge: $0) }
+            SectionTitle("Badges") {
+                NavigationLink("View all", value: ProfileRoute.badges)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.navyLink)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
             }
+            NavigationLink(value: ProfileRoute.badges) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 12) {
+                        ForEach(app.badges.forProfile(pinned: app.pinnedBadgeIDs)) { badge in
+                            BadgeIcon(badge: badge, size: 56)
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                    Text("\(app.badges.filter(\.isUnlocked).count) of \(app.badges.count) unlocked")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(14)
+                .pqCard(shadow: false)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Opens all badges")
         }
     }
 
+    /// The latest games and the links to all games and mistakes.
     private var history: some View {
         VStack(alignment: .leading, spacing: 12) {
             SectionTitle("Quiz history") {
@@ -252,6 +279,7 @@ struct ProfileView: View {
         return count == 0 ? "My mistakes" : "My mistakes (\(count))"
     }
 
+    /// The screen for each route.
     @ViewBuilder
     private func destination(for route: ProfileRoute) -> some View {
         switch route {
@@ -281,6 +309,8 @@ struct ProfileView: View {
             MistakesView(profile: profile, onPractice: { onPlay(.category($0)) })
         case .recap:
             MonthlyRecapView(profile: profile, onPractice: { onPlay(nil) })
+        case .badges:
+            BadgesScreen()
         }
     }
 }
@@ -296,7 +326,7 @@ private struct EmptyHistoryCard: View {
                 .foregroundStyle(Theme.ink)
                 .frame(width: 56, height: 56)
                 .background(Theme.surface, in: .circle)
-                .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
+                .overlay(Circle().stroke(Theme.outline, lineWidth: Theme.border))
                 .accessibilityHidden(true)
             Text("No games yet")
                 .font(.headline)
@@ -354,6 +384,7 @@ struct EditProfileView: View {
                         Text("Shown on your profile, leaderboards and in rooms.")
                     }
                 }
+                .listRowBackground(Theme.surface)
 
                 Section("Favourite categories") {
                     FlowLayout(spacing: 8) {
@@ -366,6 +397,7 @@ struct EditProfileView: View {
                     }
                     .padding(.vertical, 6)
                 }
+                .listRowBackground(Theme.surface)
 
                 Section {
                     VStack(spacing: 16) {
@@ -430,7 +462,7 @@ struct EditProfileView: View {
                             .scaledToFill()
                             .frame(width: 104, height: 104)
                             .clipShape(.circle)
-                            .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
+                            .overlay(Circle().stroke(Theme.outline, lineWidth: Theme.border))
                     case .saved(let address):
                         ProfileAvatar(initial: initial, photoURL: address, size: 104)
                     case .none:
@@ -517,6 +549,7 @@ struct PhotoCropView: View {
         .interactiveDismissDisabled()
     }
 
+    /// The photo that is moved and zoomed, with the round frame.
     private func cropArea(side: CGFloat) -> some View {
         let shown = viewModel.displayedSize(side: side)
         return Image(uiImage: viewModel.image)
@@ -574,137 +607,145 @@ struct SettingsView: View {
             HeaderBand(title: "Settings", onBack: { dismiss() })
 
             Form {
-                Section("Account") {
-                    HStack(spacing: 14) {
-                        ProfileAvatar(initial: session.user?.initial ?? "?",
-                                      photoURL: session.user?.PFP, size: 48)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(session.user?.name ?? "")
-                                .font(.headline)
-                            Text(session.user?.userRole.title ?? "")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    .accessibilityElement(children: .combine)
-
-                    NavigationLink(value: ProfileRoute.editProfile) {
-                        Label("Edit profile", systemImage: "pencil")
-                    }
-                    NavigationLink(value: ProfileRoute.notifications) {
-                        Label("Notifications", systemImage: "bell")
-                    }
-
-                    LabeledContent("Email") {
-                        Text(session.user?.email ?? "")
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    if let email = session.user?.email, !SessionStore.isDemoEmail(email) {
-                        emailStatusRow
-                    }
-                    Button("Change email") { viewModel.askToChangeEmail() }
-                        .foregroundStyle(Theme.ink)
-                    NavigationLink("Change password", value: ProfileRoute.changePassword)
-                }
-
-                Section {
-                    Toggle(isOn: $viewModel.notificationsOn) {
-                        Label("Daily reminder", systemImage: "bell")
-                    }
-                    .tint(Color.navyLink)
-
-                    if viewModel.notificationsOn {
-                        DatePicker(selection: $viewModel.reminderTime, displayedComponents: .hourAndMinute) {
-                            Label("Reminder time", systemImage: "clock")
-                        }
-                        #if DEBUG
-                        Button {
-                            Task {
-                                await ReminderService.shared.sendTest(
-                                    streak: 0, favourites: session.user?.favouriteCategories ?? [])
+                Group {
+                    Section("Account") {
+                        HStack(spacing: 14) {
+                            ProfileAvatar(initial: session.user?.initial ?? "?",
+                                          photoURL: session.user?.PFP, size: 48)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(session.user?.name ?? "")
+                                    .font(.headline)
+                                Text(session.user?.userRole.title ?? "")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
                             }
-                        } label: {
-                            Label("Send a test reminder (5 s)", systemImage: "paperplane")
                         }
-                        .foregroundStyle(Color.navyLink)
-                        #endif
-                    }
+                        .padding(.vertical, 4)
+                        .accessibilityElement(children: .combine)
 
-                    Picker(selection: $viewModel.weeklyGoal) {
-                        ForEach(WeeklyGoal.options, id: \.self) { Text(WeeklyGoal.title(for: $0)).tag($0) }
-                    } label: {
-                        Label("Weekly goal", systemImage: "scope")
-                    }
-                    .pickerStyle(.menu)
-
-                    Picker(selection: $viewModel.appearance) {
-                        ForEach(AppAppearance.allCases) { Label($0.rawValue, systemImage: $0.icon).tag($0) }
-                    } label: {
-                        Label("Dark mode", systemImage: "circle.lefthalf.filled")
-                    }
-                    .pickerStyle(.menu)
-                    .accessibilityHint("Light, Dark, or Automatic to match your iPhone")
-                } header: {
-                    Text("Preferences")
-                } footer: {
-                    if viewModel.notificationsDenied {
-                        Text("Notifications are turned off for PolyQuiz in the iOS Settings app.")
-                            .foregroundStyle(Theme.danger)
-                    } else {
-                        Text("A reminder to keep your streak, only on days you haven't played yet. Dark mode: Automatic follows your iPhone. Saved on this device.")
-                    }
-                }
-
-                Section {
-                    Toggle(isOn: Binding(
-                        get: { viewModel.statsPublic },
-                        set: { isPublic in
-                            guard let uid = session.user?.id else { return }
-                            Task { await viewModel.setStatsPublic(isPublic, for: uid) }
-                        })) {
-                        Label("Show my stats to other players", systemImage: "eye")
-                    }
-                    .tint(Color.navyLink)
-                    .disabled(viewModel.isSavingPrivacy)
-                } header: {
-                    Text("Privacy")
-                } footer: {
-                    Text(viewModel.statsPublic
-                         ? "Other players can see your games, win rate, scores and streak on your public profile. Your email is never shown."
-                         : "Other players only see your name, photo, favourites and badges.")
-                }
-
-                Section("About") {
-                    Button {
-                        isTermsShown = true
-                    } label: {
-                        Label("Terms of Service", systemImage: "doc.text")
-                    }
-                    .foregroundStyle(Theme.ink)
-                }
-
-                Section {
-                    Group {
-                        Button(role: .destructive) {
-                            session.logOut()
-                        } label: {
-                            Label("Log out", systemImage: "rectangle.portrait.and.arrow.right")
+                        NavigationLink(value: ProfileRoute.editProfile) {
+                            Label("Edit profile", systemImage: "pencil")
                         }
-                        Button(role: .destructive) {
-                            viewModel.askToDelete()
+                        NavigationLink(value: ProfileRoute.notifications) {
+                            Label("Notifications", systemImage: "bell")
+                        }
+
+                        LabeledContent("Email") {
+                            Text(session.user?.email ?? "")
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        if let email = session.user?.email, !SessionStore.isDemoEmail(email) {
+                            emailStatusRow
+                        }
+                        Button("Change email") { viewModel.askToChangeEmail() }
+                            .foregroundStyle(Theme.ink)
+                        NavigationLink("Change password", value: ProfileRoute.changePassword)
+                    }
+
+                    if let user = session.user, user.userRole != .Admin {
+                        RoleSection(user: user, viewModel: viewModel)
+                    }
+
+                    Section {
+                        Toggle(isOn: $viewModel.notificationsOn) {
+                            Label("Daily reminder", systemImage: "bell")
+                        }
+                        .tint(Color.navyLink)
+
+                        if viewModel.notificationsOn {
+                            DatePicker(selection: $viewModel.reminderTime, displayedComponents: .hourAndMinute) {
+                                Label("Reminder time", systemImage: "clock")
+                            }
+                            #if DEBUG
+                            Button {
+                                Task {
+                                    await ReminderService.shared.sendTest(
+                                        streak: 0, favourites: session.user?.favouriteCategories ?? [])
+                                }
+                            } label: {
+                                Label("Send a test reminder (5 s)", systemImage: "paperplane")
+                            }
+                            .foregroundStyle(Color.navyLink)
+                            #endif
+                        }
+
+                        Picker(selection: $viewModel.weeklyGoal) {
+                            ForEach(WeeklyGoal.options, id: \.self) { Text(WeeklyGoal.title(for: $0)).tag($0) }
                         } label: {
-                            Label("Delete account", systemImage: "trash")
+                            Label("Weekly goal", systemImage: "scope")
+                        }
+                        .pickerStyle(.menu)
+
+                        Picker(selection: $viewModel.appearance) {
+                            ForEach(AppAppearance.allCases) { Label($0.rawValue, systemImage: $0.icon).tag($0) }
+                        } label: {
+                            Label("Dark mode", systemImage: "circle.lefthalf.filled")
+                        }
+                        .pickerStyle(.menu)
+                        .accessibilityHint("Light, Dark, or Automatic to match your iPhone")
+                    } header: {
+                        Text("Preferences")
+                    } footer: {
+                        if viewModel.notificationsDenied {
+                            Text("Notifications are turned off for PolyQuiz in the iOS Settings app.")
+                                .foregroundStyle(Theme.danger)
+                        } else {
+                            Text("A reminder to keep your streak, only on days you haven't played yet. Dark mode: Automatic follows your iPhone. Saved on this device.")
                         }
                     }
-                    .foregroundStyle(Theme.danger)
-                } footer: {
-                    Text("PolyQuiz v\(appVersion) · Bahrain Polytechnic")
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 12)
+
+                    Section {
+                        Toggle(isOn: Binding(
+                            get: { viewModel.statsPublic },
+                            set: { isPublic in
+                                guard let uid = session.user?.id else { return }
+                                Task { await viewModel.setStatsPublic(isPublic, for: uid) }
+                            })) {
+                            Label("Show my stats to other players", systemImage: "eye")
+                        }
+                        .tint(Color.navyLink)
+                        .disabled(viewModel.isSavingPrivacy)
+                    } header: {
+                        Text("Privacy")
+                    } footer: {
+                        Text(viewModel.statsPublic
+                             ? "Other players can see your games, win rate, scores and streak on your public profile. Your email is never shown."
+                             : "Other players only see your name, photo, favourites and badges.")
+                    }
+
+                    Section("About") {
+                        Button {
+                            isTermsShown = true
+                        } label: {
+                            Label("Terms of Service", systemImage: "doc.text")
+                        }
+                        .foregroundStyle(Theme.ink)
+                    }
+
+                    Section {
+                        Group {
+                            Button(role: .destructive) {
+                                session.logOut()
+                            } label: {
+                                Label("Log out", systemImage: "rectangle.portrait.and.arrow.right")
+                            }
+                            Button(role: .destructive) {
+                                viewModel.askToDelete()
+                            } label: {
+                                Label("Delete account", systemImage: "trash")
+                            }
+                        }
+                        .foregroundStyle(Theme.danger)
+                    } footer: {
+                        Text("PolyQuiz v\(appVersion) · Bahrain Polytechnic")
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 12)
+                    }
                 }
+                .listRowBackground(Theme.surface)
             }
+            .tint(Color.navyLink)
             .scrollContentBackground(.hidden)
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
@@ -751,6 +792,39 @@ struct SettingsView: View {
 
     private var appVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+    }
+}
+
+/// The ladder Player → Quiz Creator → Challenge Host. Players keep playing while an admin decides.
+private struct RoleSection: View {
+    let user: User
+    let viewModel: SettingsViewModel
+    @Environment(SessionStore.self) private var session
+
+    var body: some View {
+        Section {
+            if let requested = user.requestedRole, requested > user.userRole {
+                Label("Waiting for an admin: \(requested.title)", systemImage: "hourglass")
+                Button("Cancel request", role: .destructive) {
+                    Task { await viewModel.requestRole(nil, using: session) }
+                }
+                .foregroundStyle(Theme.danger)
+            } else {
+                ForEach(user.userRole.requestable, id: \.self) { role in
+                    Button {
+                        Task { await viewModel.requestRole(role, using: session) }
+                    } label: {
+                        Label("Ask to be a \(role.title)", systemImage: role.icon)
+                    }
+                    .foregroundStyle(Color.navyLink)
+                }
+            }
+        } header: {
+            Text("Role: \(user.userRole.title)")
+        } footer: {
+            Text(UserRole.ladderText)
+        }
+        .disabled(viewModel.isSavingRole)
     }
 }
 
@@ -806,6 +880,7 @@ private struct ChangeEmailSheet: View {
         .padding(.top, 12)
         .frame(maxHeight: .infinity, alignment: .top)
         .presentationDetents([.large])
+        .presentationBackground(Theme.sheet)
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(viewModel.isChangingEmail)
     }
@@ -856,6 +931,7 @@ private struct DeleteAccountSheet: View {
         }
         .padding(24)
         .presentationDetents([.medium, .large])
+        .presentationBackground(Theme.sheet)
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(viewModel.isDeleting)
     }
@@ -1000,6 +1076,7 @@ struct HistoryView: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
+    /// Search, outcome chips and category menu.
     private var filters: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
@@ -1022,7 +1099,7 @@ struct HistoryView: View {
             .padding(.horizontal, 14)
             .frame(minHeight: 46)
             .background(Theme.surface, in: .rect(cornerRadius: Theme.radius))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.ink, lineWidth: Theme.border))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.outline, lineWidth: Theme.border))
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -1041,9 +1118,9 @@ struct HistoryView: View {
                             .font(.footnote.weight(.semibold))
                             .padding(.horizontal, 14)
                             .frame(minHeight: 34)
-                            .foregroundStyle(viewModel.category == nil ? Theme.ink : Color(.systemBackground))
-                            .background(viewModel.category == nil ? Theme.surface : Theme.ink, in: .capsule)
-                            .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+                            .foregroundStyle(viewModel.category == nil ? Theme.ink : Theme.onSelected)
+                            .background(viewModel.category == nil ? Theme.surface : Theme.selected, in: .capsule)
+                            .overlay(Capsule().stroke(Theme.outline, lineWidth: Theme.border))
                             .padding(.vertical, 5)         // 44 pt to tap (HIG)
                             .contentShape(.rect)
                     }
@@ -1055,6 +1132,7 @@ struct HistoryView: View {
         }
     }
 
+    /// Shown when no game fits the filters.
     private var noMatches: some View {
         VStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
@@ -1143,6 +1221,7 @@ struct MyProgressView: View {
         .onChange(of: results) { _, newResults in viewModel.results = newResults }
     }
 
+    /// Average accuracy and the bar chart.
     private var accuracyCard: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {
@@ -1265,6 +1344,7 @@ private struct CategoryChart: View {
     }
 }
 
+/// Small label, for example the difficulty.
 private struct TagLabel: View {
     let text: String
     let fill: Color
@@ -1276,7 +1356,7 @@ private struct TagLabel: View {
             .padding(.horizontal, 16)
             .frame(minHeight: 34)
             .background(fill, in: .capsule)
-            .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+            .overlay(Capsule().stroke(Theme.outline, lineWidth: Theme.border))
     }
 }
 
@@ -1322,6 +1402,7 @@ struct GameReviewView: View {
         .toolbar(.hidden, for: .tabBar)
     }
 
+    /// Score, category and date of the game.
     private var summary: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
@@ -1335,10 +1416,10 @@ struct GameReviewView: View {
             Spacer()
             Text("\(result.score) / \(result.total)")
                 .font(.subheadline.bold())
-                .foregroundStyle(Color(.systemBackground))
+                .foregroundStyle(Theme.onSelected)
                 .padding(.horizontal, 22)
                 .frame(minHeight: 34)
-                .background(Theme.ink, in: .capsule)
+                .background(Theme.selected, in: .capsule)
         }
         .padding(16)
         .pqCard(fill: Theme.highlight)
@@ -1353,6 +1434,7 @@ struct GameReviewView: View {
     }
 }
 
+/// One question with the player's answer and the right one.
 private struct QuestionReviewCard: View {
     let number: Int
     let answer: AnsweredQuestion
@@ -1380,7 +1462,7 @@ private struct QuestionReviewCard: View {
         .background(Theme.surface, in: .rect(cornerRadius: Theme.radius))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.radius)
-                .stroke(answer.isCorrect ? Theme.ink : Theme.danger, lineWidth: Theme.border)
+                .stroke(answer.isCorrect ? Theme.outline : Theme.danger, lineWidth: Theme.border)
         )
         .accessibilityElement(children: .combine)
     }
@@ -1478,7 +1560,7 @@ struct NotificationsView: View {
                                 } label: {
                                     Label("Read", systemImage: "envelope.open")
                                 }
-                                .tint(Theme.navy)
+                                .tint(Theme.action)
                             }
                         }
                     }
@@ -1502,6 +1584,7 @@ struct NotificationsView: View {
     }
 }
 
+/// One notification in the list.
 private struct NotificationCard: View {
     let notification: AppNotification
 
@@ -1512,7 +1595,7 @@ private struct NotificationCard: View {
                 .foregroundStyle(style.iconColor)
                 .frame(width: 44, height: 44)
                 .background(style.fill, in: .circle)
-                .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
+                .overlay(Circle().stroke(Theme.outline, lineWidth: Theme.border))
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
@@ -1534,7 +1617,7 @@ private struct NotificationCard: View {
                 if !notification.isRead {
                     Circle()
                         .fill(Theme.danger)
-                        .overlay(Circle().stroke(Theme.ink, lineWidth: 1))
+                        .overlay(Circle().stroke(Theme.outline, lineWidth: 1))
                         .frame(width: 9, height: 9)
                 }
             }
@@ -1545,6 +1628,7 @@ private struct NotificationCard: View {
         .accessibilityValue(notification.isRead ? "" : "Unread")
     }
 
+    /// Icon and colours for each kind of notification.
     private var style: (icon: String, fill: Color, iconColor: Color) {
         switch notification.kind {
         case .quizRejected:  ("xmark", Theme.danger, .white)
@@ -1593,11 +1677,12 @@ struct ProfileAvatar: View {
         }
         .frame(width: size, height: size)
         .clipShape(.circle)
-        .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
+        .overlay(Circle().stroke(Theme.outline, lineWidth: Theme.border))
         .accessibilityHidden(true)
     }
 }
 
+/// One number with its label.
 private struct StatTile: View {
     let value: String
     let label: String
@@ -1645,7 +1730,7 @@ private struct MiniStat: View {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
         .background(Theme.surface, in: .rect(cornerRadius: Theme.radius))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.ink.opacity(0.25), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.outline.opacity(0.25), lineWidth: 1))
         .accessibilityElement(children: .combine)
     }
 }
@@ -1705,7 +1790,7 @@ private struct MonthlyRecapCard: View {
                 .foregroundStyle(.black)
                 .frame(width: 52, height: 52)
                 .background(Theme.cyan, in: .circle)
-                .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
+                .overlay(Circle().stroke(Theme.outline, lineWidth: Theme.border))
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -1832,10 +1917,11 @@ struct MonthlyRecapView: View {
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.navy, in: .rect(cornerRadius: Theme.radius))
-        .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.ink, lineWidth: Theme.border))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.outline, lineWidth: Theme.border))
         .accessibilityElement(children: .combine)
     }
 
+    /// The six numbers of the month.
     private func numbers(_ recap: MonthlyRecap) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 160 : 96),
                                      spacing: 10)],
@@ -1849,6 +1935,7 @@ struct MonthlyRecapView: View {
         }
     }
 
+    /// Best category, most played and best game.
     private func highlights(_ recap: MonthlyRecap) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Highlights")
@@ -1881,6 +1968,7 @@ struct MonthlyRecapView: View {
         }
     }
 
+    /// One highlight with its icon.
     private func highlightRow(icon: String, title: String, value: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
@@ -1901,6 +1989,7 @@ struct MonthlyRecapView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Changes since the month before.
     @ViewBuilder
     private func comparison(_ recap: MonthlyRecap) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1927,6 +2016,7 @@ struct MonthlyRecapView: View {
         }
     }
 
+    /// One change with an up or down arrow.
     private func changeTile(text: String, detail: String, isUp: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Label(text, systemImage: isUp ? "arrow.up.right" : "arrow.down.right")
@@ -2000,6 +2090,7 @@ struct RecapShareCard: View {
         .environment(\.colorScheme, .light)
     }
 
+    /// One number on the shared picture.
     private func cardStat(_ value: String, _ label: String) -> some View {
         VStack(spacing: 2) {
             Text(value)
@@ -2095,6 +2186,7 @@ private struct ActivityCalendarCard: View {
         .animation(.snappy, value: selectedDay)
     }
 
+    /// One day of the calendar; darker means more games.
     private func dayCell(_ day: CalendarDay) -> some View {
         let isSelected = selectedDay.map { calendar.isDate($0, inSameDayAs: day.date) } ?? false
         return Button {
@@ -2126,6 +2218,7 @@ private struct ActivityCalendarCard: View {
         }
     }
 
+    /// Explains the colours: from less to more games.
     private var legend: some View {
         HStack(spacing: 4) {
             Spacer()
@@ -2138,6 +2231,7 @@ private struct ActivityCalendarCard: View {
         .accessibilityHidden(true)
     }
 
+    /// The games of the day that was tapped.
     @ViewBuilder
     private func selectedGames(on day: Date) -> some View {
         let games = ActivityCalendar.games(on: day, in: results, calendar: calendar)
@@ -2243,6 +2337,7 @@ struct MistakesView: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
+    /// Shown when there are no mistakes to fix.
     private var emptyState: some View {
         VStack(spacing: 10) {
             Image(systemName: "checkmark.seal")
@@ -2263,6 +2358,7 @@ struct MistakesView: View {
     }
 }
 
+/// One wrong answer with the right one.
 private struct MistakeRow: View {
     let mistake: Mistake
 
@@ -2294,7 +2390,7 @@ private struct MistakeRow: View {
         .padding(14)
         .background(Theme.surface, in: .rect(cornerRadius: Theme.radius))
         .overlay(RoundedRectangle(cornerRadius: Theme.radius)
-            .stroke(mistake.isFixed ? Theme.ink.opacity(0.3) : Theme.danger, lineWidth: Theme.border))
+            .stroke(mistake.isFixed ? Theme.outline.opacity(0.3) : Theme.danger, lineWidth: Theme.border))
         .accessibilityElement(children: .combine)
     }
 }
@@ -2330,6 +2426,7 @@ struct PublicProfileView: View {
         .task(id: userID) { await viewModel.load(userID: userID) }
     }
 
+    /// Loading, an error or the profile.
     @ViewBuilder
     private var content: some View {
         switch viewModel.state {
@@ -2355,10 +2452,15 @@ struct PublicProfileView: View {
                 identity(player)
                 stats(player.stats ?? PublicStats())
                 badges(player.stats ?? PublicStats())
+                if player.id != session.user?.id {
+                    ReportUserButton(userID: player.id, name: player.name)
+                        .frame(maxWidth: .infinity)
+                }
             }
         }
     }
 
+    /// Photo, name, role and favourites.
     private func identity(_ player: PublicPlayer) -> some View {
         VStack(spacing: 8) {
             ProfileAvatar(initial: player.initial, photoURL: player.photoURL, size: 96)
@@ -2377,11 +2479,11 @@ struct PublicProfileView: View {
                     ForEach(player.favouriteCategories, id: \.self) { category in
                         Label(category, systemImage: CategoryIcon.name(for: category))
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Theme.ink)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(Theme.cyan.opacity(0.35), in: .capsule)
-                            .overlay(Capsule().stroke(Theme.ink.opacity(0.6), lineWidth: 1))
+                            .overlay(Capsule().stroke(Theme.outline.opacity(0.6), lineWidth: 1))
                     }
                 }
                 .padding(.top, 4)
@@ -2392,6 +2494,7 @@ struct PublicProfileView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// The player's public stats.
     private func stats(_ stats: PublicStats) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionTitle("Stats")
@@ -2497,6 +2600,7 @@ struct ProgressShareCard: View {
         .environment(\.colorScheme, .light)
     }
 
+    /// One number on the shared picture.
     private func cardStat(_ value: String, _ label: String) -> some View {
         VStack(spacing: 2) {
             Text(value)
@@ -2532,6 +2636,7 @@ struct ShareableProgress: Transferable {
     }
 }
 
+/// Round badge with its name.
 private struct BadgeCircle: View {
     let badge: ProfileBadge
 
@@ -2541,13 +2646,14 @@ private struct BadgeCircle: View {
             .foregroundStyle(badge.isEarned ? .black : .secondary)
             .frame(width: 56, height: 56)
             .background(badge.isEarned ? Theme.cyan : Theme.muted, in: .circle)
-            .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
+            .overlay(Circle().stroke(Theme.outline, lineWidth: Theme.border))
             .accessibilityElement()
             .accessibilityLabel(badge.title)
             .accessibilityValue(badge.isEarned ? "Earned" : "Not earned yet")
     }
 }
 
+/// One game in the history.
 private struct HistoryRow: View {
     let result: GameResult
 
@@ -2597,17 +2703,6 @@ private struct SectionTitle<Accessory: View>: View {
     }
 }
 
-private struct FieldCaption: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-    }
-}
-
 /// Black-and-grey switch like the Sign Up | Log In one, for any list of options.
 struct PillPicker<Option: Hashable>: View {
     let options: [Option]
@@ -2624,8 +2719,8 @@ struct PillPicker<Option: Hashable>: View {
                     Text(title(option))
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 38)
-                        .foregroundStyle(isSelected ? Color(.systemBackground) : Theme.ink)
-                        .background(isSelected ? Theme.ink : .clear,
+                        .foregroundStyle(isSelected ? Theme.onSelected : Theme.ink)
+                        .background(isSelected ? Theme.selected : .clear,
                                     in: .rect(cornerRadius: Theme.radius - 3))
                         .contentShape(.rect)
                 }
@@ -2637,7 +2732,7 @@ struct PillPicker<Option: Hashable>: View {
         .background(Theme.muted, in: .rect(cornerRadius: Theme.radius))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.radius)
-                .stroke(Theme.ink, lineWidth: Theme.border)
+                .stroke(Theme.outline, lineWidth: Theme.border)
         )
         .animation(.snappy, value: selection)
     }
@@ -2645,16 +2740,17 @@ struct PillPicker<Option: Hashable>: View {
 
 /// Red button with the hard shadow (Delete account).
 struct DangerButtonStyle: ButtonStyle {
+    /// Red button that gets darker when pressed.
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, minHeight: 52)
             .background(Theme.danger, in: .rect(cornerRadius: Theme.radius))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.ink, lineWidth: Theme.border))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.outline, lineWidth: Theme.border))
             .background(
                 RoundedRectangle(cornerRadius: Theme.radius)
-                    .fill(Theme.ink)
+                    .fill(Theme.shadow)
                     .offset(x: configuration.isPressed ? 0 : Theme.shadowOffset,
                             y: configuration.isPressed ? 0 : Theme.shadowOffset)
             )
@@ -2674,6 +2770,7 @@ struct FlowLayout: Layout {
         return CGSize(width: proposal.width ?? width, height: height)
     }
 
+    /// Puts every row under the one before it.
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var y = bounds.minY
         for row in arrange(subviews, width: bounds.width) {
@@ -2687,12 +2784,14 @@ struct FlowLayout: Layout {
         }
     }
 
+    /// The views that fit next to each other.
     private struct Row {
         var indices: [Int] = []
         var width: CGFloat = 0
         var height: CGFloat = 0
     }
 
+    /// Splits the views into rows that fit the width.
     private func arrange(_ subviews: Subviews, width maxWidth: CGFloat) -> [Row] {
         var rows = [Row()]
         for index in subviews.indices {

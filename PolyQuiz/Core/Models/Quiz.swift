@@ -7,6 +7,7 @@
 
 import Foundation
 
+/// Where a quiz is in the admin review.
 enum QuizReviewStatus: String, Codable, CaseIterable, Identifiable {
     case draft = "Draft"
     case pending = "Pending"
@@ -16,6 +17,7 @@ enum QuizReviewStatus: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// A quiz with its questions.
 struct Quiz: Identifiable, Codable, Hashable {
     let id: String
     var title: String

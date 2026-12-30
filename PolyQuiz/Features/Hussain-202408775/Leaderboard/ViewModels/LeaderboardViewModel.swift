@@ -1,11 +1,12 @@
 import Foundation
 import Combine
 
+/// Logic of the Ranks tab: filters, search and ranking.
 @MainActor
 final class PolyLeaderboardViewModel: ObservableObject {
     @Published var scope: LeaderboardScope = .global
     @Published var period: LeaderboardPeriod = .weekly
-    @Published var selectedCategory: QuizCategoryOption = .reasoning
+    @Published var selectedCategory: QuizCategoryOption = .general
     @Published var searchText: String = ""
     @Published var showChampion: Bool = false
     @Published var selectedPlayer: PolyRankEntry?
@@ -61,6 +62,7 @@ final class PolyLeaderboardViewModel: ObservableObject {
         data?.friendIDs.contains(playerID) ?? false
     }
 
+    /// Loads the players and works out the ranking.
     func load(userID: String) async {
         self.userID = userID
         loadError = nil

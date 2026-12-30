@@ -7,6 +7,7 @@
 
 import Foundation
 
+/// The player's XP, level and pinned badges, kept on this phone.
 struct PolyUser: Identifiable, Codable, Hashable {
     let id: String
     var fullName: String
@@ -36,7 +37,7 @@ struct PolyUser: Identifiable, Codable, Hashable {
             role: .Player,
             approvalStatus: .approved,
             avatarName: "person.crop.circle.fill",
-            favoriteCategories: ["Reasoning", "Bahrain"],
+            favoriteCategories: ["Science", "Bahrain"],
             points: 3200,
             xp: 1240,
             streakDays: 3,

@@ -16,6 +16,14 @@
 //
 //      place: GameResult.place(myScore: 450, allScores: [450, 300, 120])
 //
+//  and the points earned, so the leaderboard counts the speed bonus too:
+//
+//      points: 450
+//
+//  and quizID when a created quiz was played, so its creator sees the plays:
+//
+//      quizID: quiz.id
+//
 
 import Foundation
 
@@ -32,10 +40,11 @@ extension GameResult {
     /// A finished game made from its answers, so the score always matches them.
     /// `gameID`: the same id saves the same game again instead of adding a second one.
     init(gameID: String = UUID().uuidString, category: String, difficulty: String,
-         answers: [AnsweredQuestion], place: Int? = nil, playedAt: Date = .now) {
+         answers: [AnsweredQuestion], place: Int? = nil, points: Int? = nil,
+         quizID: String? = nil, playedAt: Date = .now) {
         self.init(id: gameID, category: category, difficulty: difficulty,
                   score: answers.filter(\.isCorrect).count, total: answers.count,
-                  place: place, playedAt: playedAt, answers: answers)
+                  place: place, playedAt: playedAt, answers: answers, points: points, quizID: quizID)
     }
 
     /// Finishing place from everyone's points (mine included): 1 = won, and equal points share a place.
@@ -48,6 +57,7 @@ extension GameResult {
 
 /// Saves one game and says how it went. The save function can be replaced in tests.
 struct GameRecorder {
+    /// What happened with the finished game.
     enum Outcome: Equatable {
         case saved
         /// No connection: Firestore keeps the game on the phone and sends it later.
@@ -60,6 +70,7 @@ struct GameRecorder {
         try await ProfileService().save(result, for: uid)
     }
 
+    /// Saves the game, then updates stats, reminders and widget.
     func record(_ result: GameResult, for uid: String?) async -> Outcome {
         guard let uid, result.total > 0 else { return .notSaved }
         do {
@@ -79,9 +90,10 @@ extension SessionStore {
     /// The returned task gives the outcome (`await task.value`), for a screen that wants to show it.
     @discardableResult
     func saveGame(gameID: String = UUID().uuidString, category: String, difficulty: String,
-                  answers: [AnsweredQuestion], place: Int? = nil) -> Task<GameRecorder.Outcome, Never> {
+                  answers: [AnsweredQuestion], place: Int? = nil,
+                  points: Int? = nil, quizID: String? = nil) -> Task<GameRecorder.Outcome, Never> {
         let result = GameResult(gameID: gameID, category: category, difficulty: difficulty,
-                                answers: answers, place: place)
+                                answers: answers, place: place, points: points, quizID: quizID)
         let player = user       // the player who finished the game, even if someone else logs in next
         return Task {
             let outcome = await GameRecorder().record(result, for: player?.id)
@@ -103,6 +115,8 @@ enum PlayerSummaries {
         await ReminderService.shared.reschedule(results: results, favourites: user.favouriteCategories)
         // The summary other players see on the public profile.
         await PublicStatsSync.publish(results, for: user.id)
+        // Plays and average score of the created quizzes, for their creators.
+        await QuizPlaySync.publish(results, for: user.id)
         WidgetBridge.update(for: user, results: results)
     }
 }

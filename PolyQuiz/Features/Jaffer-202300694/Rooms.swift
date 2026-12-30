@@ -23,30 +23,37 @@ struct Room: Identifiable, Codable, Hashable {
     var status: Status = .waiting
     /// The question the host has opened. Equal to the number of questions = final results.
     var currentQuestion = 0
+    /// The created quiz the host chose, or nil for mixed questions.
+    var quizTitle: String?
+    var quizID: String?
+    /// The questions the host picked, saved with the room so every phone plays the same ones.
+    var questions: [GameQuestion] = []
+    var secondsPerQuestion = 15
 
     var isFull: Bool { players.count >= maxPlayers }
     var allReady: Bool { !players.isEmpty && players.allSatisfy { $0.isReady } }
 
+    /// The question categories a room can use.
     enum Category: String, Codable, CaseIterable, Identifiable {
-        case reasoning = "Reasoning"
-        case memory    = "Memory"
-        case language  = "Language"
         case general   = "General Knowledge"
         case bahrain   = "Bahrain"
         case science   = "Science"
         var id: String { rawValue }
     }
 
+    /// How hard the mixed questions of a room are.
     enum Difficulty: String, Codable, CaseIterable, Identifiable {
         case easy = "Easy", medium = "Medium", hard = "Hard"
         var id: String { rawValue }
     }
 
+    /// Where the room is: in the lobby, in a game, or done.
     enum Status: String, Codable {
         case waiting, playing, finished
     }
 }
 
+/// One player in a room: name, ready state and score.
 struct RoomPlayer: Identifiable, Codable, Hashable {
     var id = UUID().uuidString
     var name: String
@@ -114,10 +121,12 @@ extension Room {
 // MARK: - Shared UI for Rooms & Tournaments
 
 struct GameButtonStyle: ButtonStyle {
+    /// The three looks: filled, outlined and red.
     enum Kind { case primary, secondary, destructive }
     var kind: Kind = .primary
     @Environment(\.isEnabled) private var isEnabled
 
+    /// Pressed buttons move into their shadow; disabled ones fade.
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
         configuration.label
@@ -134,7 +143,7 @@ struct GameButtonStyle: ButtonStyle {
 
     private var fill: Color {
         switch kind {
-        case .primary:     Theme.navy
+        case .primary:     Theme.action
         case .secondary:   Theme.surface
         case .destructive: Theme.danger
         }
@@ -148,6 +157,7 @@ extension ButtonStyle where Self == GameButtonStyle {
 }
 
 extension View {
+    /// Navy bar with a white title, used by every room and tournament screen.
     func gameNavBar(_ title: String) -> some View {
         self
             .navigationTitle(title)
@@ -172,6 +182,7 @@ extension View {
 // MARK: - Banner (green / red / orange message at the top)
 
 struct GameBanner: Equatable {
+    /// Green, red or yellow.
     enum Style { case success, error, warning }
     var title: String
     var message: String? = nil
@@ -179,6 +190,7 @@ struct GameBanner: Equatable {
 }
 
 extension View {
+    /// Shows the banner at the top of the screen and hides it again.
     func gameBanner(_ banner: Binding<GameBanner?>) -> some View {
         overlay(alignment: .top) {
             if let current = banner.wrappedValue {
@@ -234,15 +246,16 @@ struct GameChip: View {
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .foregroundStyle(isSelected ? Color(.systemBackground) : Theme.ink)
-                .background(isSelected ? Theme.ink : Theme.surface, in: .capsule)
-                .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+                .foregroundStyle(isSelected ? Theme.onSelected : Theme.ink)
+                .background(isSelected ? Theme.selected : Theme.surface, in: .capsule)
+                .overlay(Capsule().stroke(Theme.outline, lineWidth: Theme.border))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
+/// Row of options where one is highlighted (difficulty, tabs).
 struct GameSegmented<Option: Hashable>: View {
     let options: [Option]
     @Binding var selection: Option
@@ -256,8 +269,8 @@ struct GameSegmented<Option: Hashable>: View {
                     Text(title(option))
                         .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 34)
-                        .foregroundStyle(selected ? Color(.systemBackground) : Theme.ink)
-                        .background(selected ? Theme.ink : .clear, in: .rect(cornerRadius: 6))
+                        .foregroundStyle(selected ? Theme.onSelected : Theme.ink)
+                        .background(selected ? Theme.selected : .clear, in: .rect(cornerRadius: 6))
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -358,6 +371,7 @@ struct GameStepperRow: View {
 struct GameFlowLayout: Layout {
     var spacing: CGFloat = 8
 
+    /// Works out how much space the wrapped rows need.
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
         var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
@@ -373,6 +387,7 @@ struct GameFlowLayout: Layout {
         return CGSize(width: widest, height: y + rowHeight)
     }
 
+    /// Puts the items next to each other and starts a new row when one is full.
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
         for view in subviews {
@@ -387,6 +402,7 @@ struct GameFlowLayout: Layout {
     }
 }
 
+/// Round picture with the first letter of the player's name.
 struct GameAvatar: View {
     let name: String
     var size: CGFloat = 32
@@ -397,11 +413,12 @@ struct GameAvatar: View {
             .foregroundStyle(Theme.ink)
             .frame(width: size, height: size)
             .background(Theme.highlight, in: .circle)
-            .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
+            .overlay(Circle().stroke(Theme.outline, lineWidth: Theme.border))
             .accessibilityHidden(true)
     }
 }
 
+/// Small "Ready" or "Waiting" label.
 struct ReadyBadge: View {
     let isReady: Bool
 
@@ -410,67 +427,109 @@ struct ReadyBadge: View {
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
-            .foregroundStyle(isReady ? Color(.systemBackground) : Theme.ink)
-            .background(isReady ? Theme.ink : .clear, in: .capsule)
-            .overlay(Capsule().stroke(Theme.ink, lineWidth: 1))
+            .foregroundStyle(isReady ? Theme.onSelected : Theme.ink)
+            .background(isReady ? Theme.selected : .clear, in: .capsule)
+            .overlay(Capsule().stroke(Theme.outline, lineWidth: 1))
     }
 }
 
 // MARK: - Create Room screen
 
 struct CreateRoomView: View {
+    /// Mixed questions from the shared bank, or one chosen quiz.
+    enum Source: Hashable, CaseIterable { case mixed, quiz }
+
     var onCreate: (Room) -> Void = { _ in }
 
+    @State private var source: Source = .mixed
     @State private var category: Room.Category = .general
     @State private var difficulty: Room.Difficulty = .medium
     @State private var maxPlayers = 4
     @State private var questionCount = 5
     @State private var isPrivate = true
+    @State private var quizzes = QuestionBank.quizzes
+    @State private var quiz: PlayableQuiz?
+    @State private var showsAIGenerator = false
+    @Environment(SessionStore.self) private var session: SessionStore?     // nil in previews
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                field("Category") {
-                    GameFlowLayout(spacing: 8) {
-                        ForEach(Room.Category.allCases) { item in
-                            GameChip(title: item.rawValue, isSelected: category == item) {
-                                category = item
-                            }
-                        }
+                field("What do you want to play?") {
+                    GameSegmented(options: Source.allCases, selection: $source) {
+                        $0 == .mixed ? "Mixed questions" : "Choose a quiz"
                     }
                 }
 
-                field("Difficulty") {
-                    GameSegmented(options: Room.Difficulty.allCases, selection: $difficulty) { $0.rawValue }
+                if source == .quiz {
+                    QuizChooser(quizzes: quizzes, selection: $quiz)
+                    if session?.user?.userRole.canCreateQuizzes == true {
+                        Button("Make a new quiz with AI", systemImage: "sparkles") { showsAIGenerator = true }
+                            .buttonStyle(.gameSecondary)
+                    }
+                } else {
+                    mixedFields
                 }
 
                 field("Max players") {
                     GameStepperRow(label: "Max players", value: $maxPlayers, range: 2...8)
                 }
 
-                field("Questions") {
-                    // never more than the category has
-                    GameStepperRow(label: "Questions", value: $questionCount,
-                                   range: 5...max(5, QuestionBank.count(for: category)))
-                }
-
                 Toggle("Private room (invite only)", isOn: $isPrivate)
                     .font(.subheadline)
-                    .tint(Theme.navy)
+                    .tint(Theme.action)
                     .padding(12)
                     .pqCard(shadow: false)
-
-                Button("Create Room") { onCreate(makeRoom()) }
-                    .buttonStyle(.gamePrimary)
-                    .padding(.top, 8)
             }
             .padding()
             .frame(maxWidth: 600)          // keeps the form readable on iPad
             .frame(maxWidth: .infinity)
         }
+        // always visible, also under a long list of quizzes
+        .safeAreaInset(edge: .bottom) {
+            Button(source == .quiz && quiz == nil ? "Choose a quiz first" : "Create Room") { onCreate(makeRoom()) }
+                .buttonStyle(.gamePrimary)
+                .disabled(source == .quiz && quiz == nil)
+                .padding(.horizontal)
+                .padding(.vertical, 10)
+                .frame(maxWidth: 600)
+                .frame(maxWidth: .infinity)
+                .background(Theme.background)
+        }
         .gameNavBar("Create Room")
+        .task {
+            await QuestionBank.refresh()
+            quizzes = QuestionBank.quizzes
+        }
         .onChange(of: category) { _, category in
             questionCount = min(questionCount, max(5, QuestionBank.count(for: category)))
+        }
+        .fullScreenCover(isPresented: $showsAIGenerator) { PolyAIGeneratorView() }
+    }
+
+    /// Shown for mixed questions: category, difficulty and how many.
+    @ViewBuilder
+    private var mixedFields: some View {
+        field("Category") {
+            GameFlowLayout(spacing: 8) {
+                ForEach(Room.Category.allCases) { item in
+                    GameChip(title: item.rawValue, isSelected: category == item) { category = item }
+                }
+            }
+        }
+
+        field("Difficulty") {
+            GameSegmented(options: Room.Difficulty.allCases, selection: $difficulty) { $0.rawValue }
+            Text(QuestionMix(difficulty.shared, count: questionCount).text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Questions: \(QuestionMix(difficulty.shared, count: questionCount).text)")
+        }
+
+        field("Questions") {
+            // never more than the category has
+            GameStepperRow(label: "Questions", value: $questionCount,
+                           range: 5...max(5, min(20, QuestionBank.count(for: category))))
         }
     }
 
@@ -481,15 +540,132 @@ struct CreateRoomView: View {
         }
     }
 
+    /// The room from the choices on this screen, with a new code.
     private func makeRoom() -> Room {
-        Room(code: Room.makeCode(),
-             hostName: "You",
-             category: category,
-             difficulty: difficulty,
-             maxPlayers: maxPlayers,
-             questionCount: questionCount,
-             isPrivate: isPrivate,
-             players: [RoomPlayer(name: "You", isHost: true)])
+        let quiz = source == .quiz ? quiz : nil
+        let code = Room.makeCode()
+        let questions = quiz?.gameQuestions
+            ?? QuestionBank.questions(category: category, difficulty: difficulty, count: questionCount, seed: code)
+        var room = Room(code: code,
+                        hostName: "You",
+                        category: quiz?.roomCategory ?? category,
+                        difficulty: quiz?.roomDifficulty ?? difficulty,
+                        maxPlayers: maxPlayers,
+                        questionCount: questions.count,
+                        isPrivate: isPrivate,
+                        players: [RoomPlayer(name: "You", isHost: true)])
+        room.quizTitle = quiz?.title
+        room.quizID = quiz?.id
+        room.questions = questions
+        if let quiz { room.secondsPerQuestion = quiz.secondsPerQuestion }
+        return room
+    }
+}
+
+/// The quizzes to choose from in Create Room: made by hand, with AI, or ready-made.
+struct QuizChooser: View {
+    /// The filter chips above the list of quizzes.
+    enum Filter: String, CaseIterable, Identifiable {
+        case all = "All", ai = "Made with AI", creators = "By creators", readyMade = "Ready-made"
+        var id: String { rawValue }
+
+        func matches(_ quiz: PlayableQuiz) -> Bool {
+            switch self {
+            case .all:       true
+            case .ai:        quiz.isAIGenerated
+            case .creators:  !quiz.isReadyMade && !quiz.isAIGenerated
+            case .readyMade: quiz.isReadyMade
+            }
+        }
+    }
+
+    let quizzes: [PlayableQuiz]
+    @Binding var selection: PlayableQuiz?
+    @State private var filter: Filter = .all
+    @State private var search = ""
+
+    private var shown: [PlayableQuiz] {
+        quizzes.filter { filter.matches($0) && $0.matches(search) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            GameFlowLayout(spacing: 8) {
+                ForEach(Filter.allCases) { item in
+                    GameChip(title: item.rawValue, isSelected: filter == item) { filter = item }
+                }
+            }
+
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search quizzes", text: $search)
+            }
+            .padding(12)
+            .pqCard(shadow: false)
+
+            if shown.isEmpty {
+                Text(filter == .ai || filter == .creators
+                     ? "No quizzes here yet. New quizzes appear after an admin approves them."
+                     : "No quizzes found.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 20)
+            }
+
+            ForEach(shown) { quiz in
+                let isSelected = selection == quiz
+                Button { selection = quiz } label: {
+                    HStack(spacing: 12) {
+                        QuizLabel(quiz: quiz)
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
+                            .foregroundStyle(isSelected ? Color.navyLink : .secondary)
+                    }
+                    .padding(12)
+                    .pqCard(fill: isSelected ? Theme.highlight : Theme.surface, shadow: isSelected)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+    }
+}
+
+/// Icon, name, details and creator of a quiz. Used in Create Room and Practice.
+struct QuizLabel: View {
+    let quiz: PlayableQuiz
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: quiz.category.icon)
+                .font(.title3)
+                .frame(width: 32)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(quiz.title).font(.subheadline.bold())
+                Text(quiz.details)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text("By \(quiz.creatorName)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if quiz.isAIGenerated {
+                        Label("AI", systemImage: "sparkles")
+                            .font(.caption2.bold())
+                            .foregroundStyle(Theme.navy)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Theme.cyan, in: .capsule)
+                            .accessibilityLabel("Made with AI")
+                    }
+                }
+            }
+            .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(Theme.ink)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -552,7 +728,6 @@ struct JoinRoomView: View {
             .frame(maxWidth: .infinity)
         }
         .gameNavBar("Join Room")
-        .onAppear { codeFocused = true }
     }
 
     // 4 boxes on top of a hidden text field that receives the typing
@@ -585,6 +760,7 @@ struct JoinRoomView: View {
         .onTapGesture { codeFocused = true }
     }
 
+    /// One of the four boxes that show the typed room code.
     private func codeBox(at index: Int) -> some View {
         let characters = Array(code)
         let character = index < characters.count ? String(characters[index]) : ""
@@ -606,6 +782,7 @@ struct JoinRoomView: View {
         Rectangle().fill(Color(.separator)).frame(height: 1)
     }
 
+    /// Looks the code up and opens the lobby, or shows why it can't.
     private func join() {
         guard let findRoom else {
             // previews: sample rooms only
@@ -646,8 +823,6 @@ final class LobbyViewModel {
     var room: Room
     let myName: String
     let myID: String                 // Firebase user id ("" = sample data)
-    var friends = ["Faisal", "Layla", "Ahmed"]     // sample friends
-    var invited: Set<String> = []
     var roomClosed = false           // the room was deleted, or I was removed from it
     private(set) var wasRemoved = false
     var errorMessage: String?
@@ -738,6 +913,7 @@ final class LobbyViewModel {
         }
     }
 
+    /// Players whose phone stopped answering are taken out of the room.
     private func removeLostPlayers() {
         let lost = connections.lostPlayers(in: room.players.filter { !isMe($0) })
         guard !lost.isEmpty else { return }
@@ -761,10 +937,6 @@ final class LobbyViewModel {
         room.players[index].isReady.toggle()
         let ready = room.players[index].isReady
         save { [room, myID] in try await GameFirebase.shared.setReady(code: room.code, uid: myID, isReady: ready) }
-    }
-
-    func invite(_ friend: String) {
-        invited.insert(friend)
     }
 
     /// Host: every phone in the room sees "playing" and starts the 3-2-1 countdown.
@@ -828,6 +1000,7 @@ final class LobbyViewModel {
         }
     }
 
+    /// Saves to Firestore in the background and shows a banner if it fails.
     private func save(_ work: @escaping () async throws -> Void) {
         guard isOnline else { return }          // sample data: nothing to save
         Task {
@@ -873,7 +1046,6 @@ struct LobbyView: View {
     var onStart: () -> Void = {}
 
     @State private var copied = false
-    @State private var showInvite = false
     @State private var showCountdown = false
     @State private var banner: GameBanner?
     @Environment(\.dismiss) private var dismiss
@@ -899,16 +1071,11 @@ struct LobbyView: View {
         .safeAreaInset(edge: .bottom) { bottomButtons }
         .gameNavBar("Quiz Room")
         .gameBanner($banner)
-        .sheet(isPresented: $showInvite) {
-            InviteFriendsSheet(viewModel: viewModel) { name in
-                banner = GameBanner(title: "Invitation sent",
-                                    message: "\(name) was invited to your room.")
-            }
-            .presentationDetents([.medium])
-        }
         .fullScreenCover(isPresented: $showCountdown) {
             // sample data has only 5 questions, so never say more than that
-            CountdownView(questionCount: min(viewModel.room.questionCount, QuestionBank.count(for: viewModel.room.category))) {
+            CountdownView(questionCount: viewModel.room.questions.isEmpty
+                          ? min(viewModel.room.questionCount, QuestionBank.count(for: viewModel.room.category))
+                          : viewModel.room.questions.count) {
                 showCountdown = false
                 onStart()
             }
@@ -951,6 +1118,11 @@ struct LobbyView: View {
                 .foregroundStyle(.secondary)
             Text(spacedCode)
                 .font(.system(size: 34, weight: .heavy, design: .rounded))
+            if let quizTitle = room.quizTitle {
+                Text(quizTitle)
+                    .font(.subheadline.bold())
+                    .multilineTextAlignment(.center)
+            }
             Text("\(room.category.rawValue) · \(room.difficulty.rawValue) · \(room.questionCount) questions")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -973,23 +1145,34 @@ struct LobbyView: View {
         }
     }
 
+    /// One player in the lobby, with a button to report them.
     private func playerRow(_ player: RoomPlayer) -> some View {
         HStack(spacing: 12) {
-            GameAvatar(name: player.name)
-            Text(player.isHost ? "\(player.name) (Host)" : player.name)
-                .font(.subheadline.weight(.semibold))
-            Spacer()
-            ReadyBadge(isReady: player.isReady)
+            HStack(spacing: 12) {
+                GameAvatar(name: player.name)
+                Text(player.isHost ? "\(player.name) (Host)" : player.name)
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                ReadyBadge(isReady: player.isReady)
+            }
+            .accessibilityElement(children: .combine)
+
+            if viewModel.isOnline && player.id != viewModel.myID {
+                ReportUserButton(userID: player.id, name: player.name, isCompact: true)
+            }
         }
-        .padding(10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, viewModel.isOnline && player.id != viewModel.myID ? 4 : 10)
         .pqCard(shadow: false)
-        .accessibilityElement(children: .combine)
     }
 
+    /// Invite Friends, and Ready or Start.
     private var bottomButtons: some View {
         VStack(spacing: 10) {
-            Button("Invite Friends") { showInvite = true }
-                .buttonStyle(.gameSecondary)
+            ShareLink(item: "Join my PolyQuiz room with the code \(viewModel.room.code)") {
+                Label("Invite Friends", systemImage: "square.and.arrow.up")
+            }
+            .buttonStyle(.gameSecondary)
 
             Button(mainTitle, action: mainAction)
                 .buttonStyle(.gamePrimary)
@@ -1023,53 +1206,6 @@ struct LobbyView: View {
         } else {
             viewModel.toggleReady()
         }
-    }
-}
-
-// MARK: - Invite Friends sheet
-
-struct InviteFriendsSheet: View {
-    var viewModel: LobbyViewModel
-    var onInvite: (String) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Invite friends")
-                .font(.headline)
-                .padding(.top, 24)
-
-            ForEach(viewModel.friends, id: \.self) { friend in
-                let invited = viewModel.invited.contains(friend)
-
-                HStack(spacing: 12) {
-                    GameAvatar(name: friend)
-                    Text(friend).font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Button {
-                        guard !invited else { return }
-                        viewModel.invite(friend)
-                        onInvite(friend)
-                    } label: {
-                        // the style is on the label itself (like GameChip) so it stays black
-                        Text(invited ? "Invited" : "Invite")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                            .foregroundStyle(invited ? Color(.systemBackground) : Theme.ink)
-                            .background(invited ? Theme.ink : Theme.surface, in: .capsule)
-                            .overlay(Capsule().stroke(Theme.ink, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(invited ? "Already invited" : "Sends an invitation")
-                }
-                .padding(10)
-                .pqCard(shadow: false)
-            }
-
-            Spacer()
-        }
-        .padding(.horizontal)
-        .presentationDragIndicator(.visible)
     }
 }
 
@@ -1176,6 +1312,7 @@ struct GameAnswer: Hashable {
 
 @Observable
 final class GameViewModel {
+    /// The steps of one question.
     enum Phase { case answering, waiting, revealed, timeUp }
 
     let questions: [GameQuestion]
@@ -1275,7 +1412,7 @@ struct QuestionView: View {
             header
 
             ProgressView(value: viewModel.progress)
-                .tint(Theme.navy)
+                .tint(Theme.action)
                 .accessibilityLabel("Progress")
 
             Text(viewModel.question.text)
@@ -1339,7 +1476,7 @@ struct QuestionView: View {
                     .font(.headline.monospacedDigit())
                     .foregroundStyle(urgent ? Theme.danger : Theme.ink)
                     .frame(width: 40, height: 40)
-                    .overlay(Circle().stroke(urgent ? Theme.danger : Theme.ink, lineWidth: 2))
+                    .overlay(Circle().stroke(urgent ? Theme.danger : Theme.outline, lineWidth: 2))
                     .contentTransition(.numericText(countsDown: true))
                     .animation(.default, value: viewModel.timeLeft)
                     .accessibilityLabel("\(viewModel.timeLeft) seconds left")
@@ -1357,6 +1494,7 @@ struct QuestionView: View {
         var icon: String? = nil
     }
 
+    /// Colours of an answer: normal, chosen, correct or wrong.
     private func rowStyle(_ index: Int) -> RowStyle {
         let isSelected = viewModel.selected == index
         let isCorrect = viewModel.question.correctIndex == index
@@ -1366,7 +1504,7 @@ struct QuestionView: View {
         case .answering:
             return RowStyle()
         case .waiting:
-            return isSelected ? RowStyle(fill: Theme.navy, text: .white) : dim
+            return isSelected ? RowStyle(fill: Theme.action, text: .white) : dim
         case .revealed:
             if isCorrect { return RowStyle(fill: Theme.success, text: .white, icon: "checkmark") }
             if isSelected { return RowStyle(fill: Theme.danger, text: .white, icon: "xmark") }
@@ -1376,6 +1514,7 @@ struct QuestionView: View {
         }
     }
 
+    /// One answer button.
     private func answerRow(_ index: Int) -> some View {
         let style = rowStyle(index)
         let option = viewModel.question.options[index]
@@ -1387,7 +1526,7 @@ struct QuestionView: View {
                     .foregroundStyle(Theme.ink)
                     .frame(width: 26, height: 26)
                     .background(Theme.surface, in: .rect(cornerRadius: 5))
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(Theme.ink, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(Theme.outline, lineWidth: 1))
 
                 Text(option)
                     .font(.subheadline.weight(.semibold))
@@ -1440,7 +1579,7 @@ struct QuestionView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 5)
                         .background(Theme.success, in: .capsule)
-                        .overlay(Capsule().stroke(Theme.ink, lineWidth: 1))
+                        .overlay(Capsule().stroke(Theme.outline, lineWidth: 1))
                 }
             }
         case .timeUp:
@@ -1503,6 +1642,7 @@ extension RoomPlayer {
     ]
 }
 
+/// The ranking between two questions.
 struct LiveScoresView: View {
     /// How the game moves on: by itself, or when the host taps the button.
     enum Advance: Equatable {
@@ -1514,13 +1654,16 @@ struct LiveScoresView: View {
     var questionNumber: Int
     var correctAnswer: String
     var players: [RoomPlayer]
-    var myName: String = "You"
+    var isMe: (RoomPlayer) -> Bool = { $0.name == "You" }
     var isLastQuestion = false
     var advance: Advance = .automatic
+    /// The host can go on without a missing player after this many seconds.
+    var maxWait = 20
     var onNext: () -> Void = {}
     var onQuit: () -> Void = {}
 
     @State private var secondsLeft = 5
+    @State private var waitIsOver = false
     @State private var showRules = false
 
     private var ranked: [RoomPlayer] { players.sorted { $0.score > $1.score } }
@@ -1570,9 +1713,14 @@ struct LiveScoresView: View {
         .sheet(isPresented: $showRules) {
             ScoringRulesSheet()
                 .presentationDetents([.medium])
+                .presentationBackground(Theme.sheet)
         }
         .task {
-            guard advance == .automatic else { return }
+            guard advance == .automatic else {
+                try? await Task.sleep(for: .seconds(maxWait))
+                if !Task.isCancelled { waitIsOver = true }
+                return
+            }
             do {
                 while secondsLeft > 0 {
                     try await Task.sleep(for: .seconds(1))
@@ -1585,6 +1733,7 @@ struct LiveScoresView: View {
         }
     }
 
+    /// The countdown, the host's button, or "waiting for the host".
     @ViewBuilder
     private var nextStep: some View {
         switch advance {
@@ -1597,9 +1746,10 @@ struct LiveScoresView: View {
             VStack(spacing: 8) {
                 Button(isLastQuestion ? "Show Final Results" : "Next Question", action: onNext)
                     .buttonStyle(.gamePrimary)
-                    .disabled(finished < total)
+                    .disabled(finished < total && !waitIsOver)
                 if finished < total {
-                    Text("Waiting for players: \(finished)/\(total) finished")
+                    Text(waitIsOver ? "\(finished)/\(total) finished. You can go on without the others."
+                                    : "Waiting for players: \(finished)/\(total) finished")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1616,8 +1766,9 @@ struct LiveScoresView: View {
             .pqCard()
     }
 
+    /// One player's place, name and score, with a bar.
     private func scoreRow(rank: Int, player: RoomPlayer) -> some View {
-        let isMe = player.name == myName
+        let isMe = isMe(player)
         let fraction = Double(player.score) / Double(topScore)
 
         return HStack(spacing: 12) {
@@ -1657,6 +1808,7 @@ struct LiveScoresView: View {
 struct ScoringRulesSheet: View {
     @Environment(\.dismiss) private var dismiss
 
+    /// One line of the rules page.
     private struct Rule: Identifiable {
         let icon: String
         let color: Color
@@ -1669,7 +1821,7 @@ struct ScoringRulesSheet: View {
         Rule(icon: "bolt.fill", color: Theme.warning, text: "Speed bonus: up to +50 for fast answers"),
         Rule(icon: "xmark", color: Theme.danger, text: "Wrong or no answer: 0 points"),
         Rule(icon: "clock", color: Theme.ink, text: "Tie-break: fastest total answer time"),
-        Rule(icon: "chart.bar.fill", color: Theme.ink, text: "Ranking counts live rooms and tournaments"),
+        Rule(icon: "chart.bar.fill", color: Theme.ink, text: "Ranking counts Practice, rooms and tournaments"),
         Rule(icon: "trophy", color: Theme.ink, text: "Winning = 1st place in a room")
     ]
 
@@ -1721,14 +1873,18 @@ extension RoomPlayer {
     ]
 }
 
+/// The podium and the full ranking at the end of a game.
 struct FinalResultsView: View {
     var players: [RoomPlayer]
-    var myName: String = "You"
+    var isMe: (RoomPlayer) -> Bool = { $0.name == "You" }
     var onPlayAgain: () -> Void = {}
     var onHome: () -> Void = {}
     var playAgainTitle = "Play Again"       // tournaments use other titles
     var homeTitle = "Back to Home"
     var title = "WINNER!"                   // tournament rounds say "ROUND DONE!"
+    var canReport = false                   // online: real players that can be reported
+    var quizID: String?
+    var quizTitle: String?
 
     @State private var appeared = false
     @State private var showRules = false
@@ -1737,11 +1893,17 @@ struct FinalResultsView: View {
 
     var body: some View {
         List {
-            winnerBurst
+            winnerCard
                 .gameListRow(top: 8)
 
             ForEach(Array(ranked.enumerated()), id: \.element.id) { position, player in
                 resultRow(rank: position + 1, player: player)
+                    .gameListRow()
+            }
+
+            if let quizID, let quizTitle, !quizID.hasPrefix("starter-") {
+                ReportQuizButton(quizID: quizID, title: quizTitle)
+                    .frame(maxWidth: .infinity)
                     .gameListRow()
             }
         }
@@ -1752,81 +1914,34 @@ struct FinalResultsView: View {
         .safeAreaInset(edge: .bottom) { bottomButtons }
         .background(Theme.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .overlay(alignment: .topTrailing) {
-            Button { showRules = true } label: {
-                Image(systemName: "info.circle")
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(Theme.ink)
-            .padding(.trailing, 8)
-            .accessibilityLabel("How scoring works")
-        }
         .sheet(isPresented: $showRules) {
             ScoringRulesSheet()
                 .presentationDetents([.medium])
+                .presentationBackground(Theme.sheet)
         }
         .onAppear {
             withAnimation(.spring(duration: 0.6, bounce: 0.4)) { appeared = true }
         }
     }
 
-    // MARK: Cyan burst with "WINNER!" and the podium
+    // MARK: "WINNER!" card with the podium
 
-    private var winnerBurst: some View {
-        ZStack {
-            StarburstShape()
-                .fill(Theme.cyan)
-                .overlay(StarburstShape().stroke(Theme.ink, lineWidth: Theme.border))
-
-            VStack(spacing: 10) {
-                Text(title)
-                    .font(.system(size: 34, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black, radius: 0, x: 2, y: 2)
-
-                HStack(alignment: .bottom, spacing: 0) {
-                    podiumColumn(rank: 2, height: 64)
-                    podiumColumn(rank: 1, height: 92)
-                    podiumColumn(rank: 3, height: 48)
+    private var winnerCard: some View {
+        WinnerCard(title: title, entries: ranked.map { .init(id: $0.id, name: $0.name, points: $0.score) })
+            .scaleEffect(appeared ? 1 : 0.6)
+            .opacity(appeared ? 1 : 0)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(winnerLabel)
+            .overlay(alignment: .topTrailing) {
+                Button { showRules = true } label: {
+                    Image(systemName: "info.circle")
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .accessibilityLabel("How scoring works")
             }
-            .padding(.top, 8)
-        }
-        .frame(height: 340)
-        .scaleEffect(appeared ? 1 : 0.6)
-        .opacity(appeared ? 1 : 0)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(winnerLabel)
-    }
-
-    private func podiumColumn(rank: Int, height: CGFloat) -> some View {
-        let player: RoomPlayer? = ranked.indices.contains(rank - 1) ? ranked[rank - 1] : nil
-
-        return VStack(spacing: 6) {
-            GameAvatar(name: player?.name ?? "?", size: 36)
-
-            Text("\(rank)")
-                .font(.title.bold())
-                .foregroundStyle(Theme.ink)
-                .frame(width: 76, height: height)
-                .background(rank == 1 ? Theme.highlight : Theme.surface)
-                .overlay(Rectangle().stroke(Theme.ink, lineWidth: Theme.border))
-
-            VStack(spacing: 0) {
-                Text(player?.name ?? "-")
-                    .font(.caption.bold())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(width: 84)
-                Text(player?.score.formatted() ?? "")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .foregroundStyle(Theme.ink)
-        }
-        .opacity(player == nil ? 0 : 1)
     }
 
     private var winnerLabel: String {
@@ -1838,25 +1953,31 @@ struct FinalResultsView: View {
     // MARK: Ranked list
 
     private func resultRow(rank: Int, player: RoomPlayer) -> some View {
-        let isMe = player.name == myName
+        let isMe = isMe(player)
 
         return HStack(spacing: 12) {
-            Text("\(rank)")
-                .font(.subheadline.bold())
-                .frame(width: 20)
-            Text(player.name)
-                .font(.subheadline.weight(.semibold))
-            Spacer()
-            Text(player.score.formatted())
-                .font(.subheadline.bold())
-                .monospacedDigit()
+            HStack(spacing: 12) {
+                RankMedal(rank: rank)
+                Text(isMe && player.name != "You" ? "\(player.name) (You)" : player.name)
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(player.score.formatted())
+                    .font(.subheadline.bold())
+                    .monospacedDigit()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Rank \(rank), \(player.name), \(player.score) points")
+
+            if canReport && !isMe {
+                ReportUserButton(userID: player.id, name: player.name, isCompact: true)
+            }
         }
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, canReport && !isMe ? 2 : 12)
         .pqCard(fill: isMe ? Theme.highlight : Theme.surface, shadow: false)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Rank \(rank), \(player.name), \(player.score) points")
     }
 
+    /// Play Again and Back to Home.
     private var bottomButtons: some View {
         VStack(spacing: 10) {
             Button(playAgainTitle, action: onPlayAgain)
@@ -1871,11 +1992,12 @@ struct FinalResultsView: View {
     }
 }
 
-/// Spiky "burst" shape behind WINNER!
+/// Spiky "burst" shape behind the trophy
 struct StarburstShape: Shape {
     var points = 18
     var innerRatio: CGFloat = 0.8
 
+    /// Draws the star: every second point is closer to the middle.
     func path(in rect: CGRect) -> Path {
         let center = CGPoint(x: rect.midX, y: rect.midY)
         let outer = min(rect.width, rect.height) / 2
@@ -1921,6 +2043,8 @@ struct GameFlowView: View {
     private let category: Room.Category
     private let difficulty: Room.Difficulty
     private let resultTitle: String
+    private let quizID: String?
+    private let quizTitle: String?
     @State private var gameID = UUID().uuidString
     /// Kept here, not in the question screen, so the question can end behind the alert.
     @State private var confirmQuit = false
@@ -1935,6 +2059,12 @@ struct GameFlowView: View {
     /// Live players from Firestore, or sample players in previews and tournament rounds.
     private var players: [RoomPlayer] { lobby?.room.players ?? samplePlayers }
 
+    /// Online by user id, because two players can have the same name.
+    private func isMe(_ player: RoomPlayer) -> Bool {
+        lobby?.isMe(player) ?? (player.name == myName)
+    }
+
+    /// What the game shows now.
     private enum Stage { case question, scores, final }
 
     init(room: Room,
@@ -1950,16 +2080,20 @@ struct GameFlowView: View {
         self.category = room.category
         self.difficulty = room.difficulty
         self.resultTitle = resultTitle
+        quizID = room.quizID
+        quizTitle = room.quizTitle
         self.lobby = lobby
         self.playAgainTitle = playAgainTitle
         self.homeTitle = homeTitle
         self.onPlayAgain = onPlayAgain
         self.onHome = onHome
         self.onFinished = onFinished
-        // approved quizzes or the built-in bank, same order on every phone
-        let questions = QuestionBank.questions(category: room.category,
-                                               count: room.questionCount, seed: room.code)
-        _game = State(initialValue: GameViewModel(questions: questions,
+        // the questions saved with the room or round; otherwise the bank, same order on every phone
+        let questions = room.questions.isEmpty
+            ? QuestionBank.questions(category: room.category, difficulty: room.difficulty,
+                                     count: room.questionCount, seed: room.code)
+            : room.questions
+        _game = State(initialValue: GameViewModel(questions: questions, timeLimit: room.secondsPerQuestion,
                                                   playerCount: room.players.count))
         _samplePlayers = State(initialValue: room.players.map { player in
             var player = player
@@ -1969,7 +2103,8 @@ struct GameFlowView: View {
     }
 
     var body: some View {
-        stageView
+        // the ZStack stays when the stage changes, so an open alert keeps working
+        ZStack { stageView }
             .alert("Leave the game?", isPresented: $confirmQuit) {
                 Button("Leave", role: .destructive) { leaveAfterAlert() }
                 Button("Keep Playing", role: .cancel) {}
@@ -1987,6 +2122,8 @@ struct GameFlowView: View {
                 showClosed = true
             }
             .onChange(of: lobby?.room.currentQuestion) { followHost() }
+            // another tab would pause this phone's timer while the others wait
+            .toolbar(stage == .final ? .visible : .hidden, for: .tabBar)
     }
 
     /// Lets the alert finish closing first, or the navigation back is ignored.
@@ -1997,6 +2134,7 @@ struct GameFlowView: View {
         }
     }
 
+    /// The screen for the current stage.
     @ViewBuilder
     private var stageView: some View {
         switch stage {
@@ -2011,20 +2149,24 @@ struct GameFlowView: View {
             LiveScoresView(questionNumber: game.index + 1,
                            correctAnswer: correctAnswerText,
                            players: players,
-                           myName: myName,
+                           isMe: isMe,
                            isLastQuestion: game.isLastQuestion,
                            advance: advance,
+                           maxWait: game.timeLeft + 6,      // the time the others still have, plus the reveal
                            onNext: goToNext,
                            onQuit: { confirmQuit = true })
                 .id(game.index)
         case .final:
             FinalResultsView(players: finalPlayers,
-                             myName: myName,
+                             isMe: isMe,
                              onPlayAgain: onPlayAgain,
                              onHome: onHome,
                              playAgainTitle: playAgainTitle,
                              homeTitle: homeTitle,
-                             title: resultTitle)
+                             title: resultTitle,
+                             canReport: lobby != nil,
+                             quizID: quizID,
+                             quizTitle: quizTitle)
         }
     }
 
@@ -2034,13 +2176,14 @@ struct GameFlowView: View {
         return "\(letter). \(question.options[question.correctIndex])"
     }
 
+    /// Everyone answered or the time is up: save the score and show the ranking.
     private func questionDone() {
         if let lobby {
             // Firestore: save my score, the other phones save theirs
             lobby.updateMyScore(game.score, finished: game.index + 1)
         } else {
             for index in samplePlayers.indices {
-                if samplePlayers[index].name == myName {
+                if isMe(samplePlayers[index]) {
                     samplePlayers[index].score = game.score
                 } else if Bool.random() {
                     // sample data: other players sometimes get it right
@@ -2073,6 +2216,7 @@ struct GameFlowView: View {
         next()
     }
 
+    /// Opens the next question, or the final results after the last one.
     private func next() {
         if game.isLastQuestion {
             finalPlayers = players
@@ -2091,14 +2235,16 @@ extension GameFlowView {
     /// The place counts as a win only when other players played too.
     private func saveToHistory() {
         guard let session else { return }
-        let scores = players.map { $0.name == myName ? game.score : $0.score }
+        let scores = players.map { isMe($0) ? game.score : $0.score }
         session.saveGame(gameID: gameID,
                          category: category.rawValue,
                          difficulty: difficulty.rawValue,
                          answers: game.answers.map {
                              AnsweredQuestion(question: $0.question, selected: $0.selected, correct: $0.correct)
                          },
-                         place: GameResult.place(myScore: game.score, allScores: scores))
+                         place: GameResult.place(myScore: game.score, allScores: scores),
+                         points: game.score,
+                         quizID: quizID)
     }
 }
 
@@ -2209,10 +2355,14 @@ final class RoomsFlowViewModel {
     }
 }
 
+/// The Rooms tab: its first screen and every screen it can open.
 struct RoomsFlowView: View {
     /// Tells the Rooms tab when the first screen is showing (to show its picker).
     var isAtRoot: Binding<Bool>? = nil
+    /// Home's Create Room button: opens Create Room, unless a room is already open.
+    var createRequested: Binding<Bool> = .constant(false)
     @State private var flow = RoomsFlowViewModel()
+    @Environment(AppSessionStore.self) private var app: AppSessionStore?   // nil in previews
 
     var body: some View {
         NavigationStack(path: $flow.path) {
@@ -2223,6 +2373,11 @@ struct RoomsFlowView: View {
                 .navigationDestination(for: RoomRoute.self) { route in
                     destination(for: route)
                 }
+        }
+        .onChange(of: createRequested.wrappedValue, initial: true) { _, requested in
+            guard requested else { return }
+            createRequested.wrappedValue = false
+            if flow.path.isEmpty { flow.path = [.create] }
         }
         .onChange(of: flow.path) { _, path in
             if path.isEmpty { flow.leaveRoom() }
@@ -2244,6 +2399,7 @@ struct RoomsFlowView: View {
         return { code in try await flow.findRoom(code: code) }
     }
 
+    /// The screen for each route.
     @ViewBuilder
     private func destination(for route: RoomRoute) -> some View {
         switch route {
@@ -2258,7 +2414,10 @@ struct RoomsFlowView: View {
                 GameFlowView(room: lobby.room,
                              myName: flow.myName,
                              onPlayAgain: flow.playAgain,
-                             onHome: flow.goHome,
+                             onHome: {
+                                 flow.goHome()
+                                 app?.selectedTab = .home
+                             },
                              lobby: lobby.isOnline ? lobby : nil)
             }
         }

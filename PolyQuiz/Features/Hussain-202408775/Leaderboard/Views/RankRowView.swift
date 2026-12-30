@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// One player in the list, from place 4 down.
 struct PolyRankRowView: View {
     let entry: PolyRankEntry
 
@@ -12,9 +13,9 @@ struct PolyRankRowView: View {
             Text(String(entry.name.prefix(1)))
                 .font(.subheadline.bold())
                 .frame(width: 38, height: 38)
-                .background(entry.isCurrentUser ? Color.cyan.opacity(0.35) : Color(.secondarySystemBackground))
+                .background(entry.isCurrentUser ? Theme.cyan.opacity(0.35) : Theme.background)
                 .clipShape(Circle())
-                .overlay(Circle().stroke(Theme.ink, lineWidth: 1.5))
+                .overlay(Circle().stroke(Theme.outline, lineWidth: 1.5))
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -24,8 +25,8 @@ struct PolyRankRowView: View {
                             .font(.caption2.bold())
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Theme.ink)
-                            .foregroundStyle(Theme.background)
+                            .background(Theme.selected)
+                            .foregroundStyle(Theme.onSelected)
                             .clipShape(Capsule())
                     }
                 }
@@ -40,12 +41,13 @@ struct PolyRankRowView: View {
                 .font(.subheadline.bold())
         }
         .padding(12)
-        .background(entry.isCurrentUser ? Color.cyan.opacity(0.14) : Theme.surface)
+        .background(entry.isCurrentUser ? Theme.cyan.opacity(0.14) : Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.ink, lineWidth: 1.6))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.outline, lineWidth: 1.6))
     }
 }
 
+/// Sheet about one player: stats, profile, add friend and report.
 struct PlayerQuickSheet: View {
     let player: PolyRankEntry
     let isFriend: Bool
@@ -56,16 +58,21 @@ struct PlayerQuickSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
+                Text(String(player.name.prefix(1)))
+                    .font(.title.bold())
+                    .frame(width: 72, height: 72)
+                    .background(Theme.cyan.opacity(0.25), in: Circle())
+                    .overlay(Circle().stroke(Theme.outline, lineWidth: Theme.border))
+                    .accessibilityHidden(true)
                 Text(player.name).font(.title2.bold())
                 Text("Rank #\(player.rank) • \(player.points) pts")
                     .foregroundStyle(.secondary)
-                HStack(spacing: 24) {
-                    VStack { Text("\(player.gamesPlayed)").bold(); Text("Games").font(.caption) }
-                    VStack { Text(player.winRateText).bold(); Text("Win rate").font(.caption) }
+                HStack(spacing: 12) {
+                    stat("\(player.gamesPlayed)", label: "Games")
+                    stat(player.winRateText, label: "Win rate")
                 }
                 NavigationLink("View Profile") { PublicProfileView(userID: player.id) }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.navy)
+                    .buttonStyle(PQPrimaryButtonStyle())
                 if !player.isCurrentUser {
                     Button(isFriend ? "Remove Friend" : "Add Friend") {
                         Task {
@@ -74,12 +81,34 @@ struct PlayerQuickSheet: View {
                             isSaving = false
                         }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(PQSecondaryButtonStyle())
                     .disabled(isSaving)
+                    ReportUserButton(userID: player.id, name: player.name)
                 }
-                Button("Close") { dismiss() }
             }
             .padding()
+            .frame(maxWidth: 480)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.sheet.ignoresSafeArea())
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                }
+            }
         }
+        .presentationDetents([.fraction(0.65), .large])
+        .presentationBackground(Theme.sheet)
+    }
+
+    /// One number with its label.
+    private func stat(_ value: String, label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.headline)
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .pqCard(shadow: false)
+        .accessibilityElement(children: .combine)
     }
 }

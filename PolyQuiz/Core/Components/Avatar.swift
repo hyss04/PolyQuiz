@@ -7,6 +7,7 @@
 
 import SwiftUI
 
+/// Round person icon.
 struct AvatarView: View {
     let name: String
     var systemImage: String = "person.crop.circle.fill"
@@ -22,7 +23,7 @@ struct AvatarView: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: size * 0.65, height: size * 0.65)
-                .foregroundStyle(Theme.navy)
+                .foregroundStyle(Color.navyLink)
         }
         .accessibilityLabel(Text(name))
     }

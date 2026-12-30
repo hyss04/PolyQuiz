@@ -9,6 +9,7 @@
 
 import Foundation
 
+/// How XP is earned and what each level needs.
 enum XPRules {
     // MARK: Rewards (match the "How to earn XP" screen)
     static let perCorrectAnswer = 10
@@ -68,6 +69,7 @@ enum XPRules {
         Unlock(level: 8, reward: "Avatar frame")
     ]
 
+    /// The player's level and the XP to the next one.
     struct Progress: Equatable {
         let level: Int
         let xp: Int

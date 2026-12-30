@@ -132,9 +132,9 @@ struct WeeklyGoalTests {
 
     @Test func todaysReminderMentionsTheGoal() {
         let plan = ReminderPlanner.plan(now: TestData.day("2026-12-13 10:00"), hour: 18, minute: 0,
-                                        playedToday: false, streak: 0, favourites: ["Memory"],
+                                        playedToday: false, streak: 0, favourites: ["Bahrain"],
                                         weekly: (played: 4, goal: 10))
-        #expect(plan[0].body == "Today's challenge: Memory · 5 questions. 4 of 10 games this week.")
+        #expect(plan[0].body == "Today's challenge: Bahrain · 5 questions. 4 of 10 games this week.")
         #expect(!plan[1].body.contains("this week"))
     }
 }

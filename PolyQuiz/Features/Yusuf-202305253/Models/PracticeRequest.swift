@@ -18,6 +18,7 @@
 
 import Foundation
 
+/// Tells Practice which category to open.
 struct PracticeRequest: Equatable {
     /// A new id each time, so tapping the same category twice opens it twice.
     let id = UUID()

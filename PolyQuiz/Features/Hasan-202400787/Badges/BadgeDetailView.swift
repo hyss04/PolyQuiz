@@ -7,6 +7,7 @@
 
 import SwiftUI
 
+/// A locked badge: progress, reward and where to earn it.
 struct BadgeDetailView: View {
     let badge: Badge
 
@@ -75,6 +76,7 @@ struct BadgeDetailView: View {
         .toolbar(.hidden, for: .tabBar)
     }
 
+    /// How far the player is.
     private var progressCard: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
             HStack {
@@ -93,6 +95,7 @@ struct BadgeDetailView: View {
         .pqCard(shadow: false)
     }
 
+    /// What the badge gives.
     private var rewardCard: some View {
         HStack(spacing: Theme.Spacing.sm) {
             Image(systemName: "star")

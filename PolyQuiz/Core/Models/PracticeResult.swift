@@ -8,7 +8,9 @@
 
 import Foundation
 
+/// Result of one practice game.
 struct PracticeResult: Hashable {
+    /// One question and what the player answered.
     struct Answer: Hashable, Identifiable {
         let id: String
         let prompt: String

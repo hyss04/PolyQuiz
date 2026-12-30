@@ -12,6 +12,7 @@ import FirebaseAppCheck
 import FirebaseCore
 #endif
 
+/// The app starts here; Firebase is set up first.
 @main
 struct PolyQuizApp: App {
     init() {

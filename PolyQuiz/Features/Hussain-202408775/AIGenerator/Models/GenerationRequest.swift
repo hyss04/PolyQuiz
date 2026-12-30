@@ -1,5 +1,6 @@
 import Foundation
 
+/// How hard the AI should make the questions.
 enum AIDifficultyOption: String, CaseIterable, Identifiable {
     case easy = "Easy"
     case medium = "Medium"

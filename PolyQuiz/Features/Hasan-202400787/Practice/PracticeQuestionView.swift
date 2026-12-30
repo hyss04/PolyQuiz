@@ -87,6 +87,7 @@ struct PracticeQuestionView: View {
         .task(id: session.revision) { await loadExplanation() }
     }
 
+    /// Category, timer and progress.
     private var header: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
             HStack {
@@ -124,6 +125,7 @@ struct PracticeQuestionView: View {
         }
     }
 
+    /// Shows the explanation after the answer.
     private func loadExplanation() async {
         guard session.isRevealed else {
             explanation = .idle
@@ -191,7 +193,7 @@ struct ExplanationCard: View {
                 category: .bahrain,
                 difficulty: .medium,
                 timed: true,
-                questions: Array(SampleQuestionBank.all.filter { $0.category == .bahrain }.prefix(4))
+                questions: Array(SharedQuestionBank.questions(in: .bahrain).prefix(4))
             ),
             onFinish: { _ in }
         )

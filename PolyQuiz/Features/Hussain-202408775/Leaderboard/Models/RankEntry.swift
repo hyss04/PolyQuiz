@@ -1,5 +1,6 @@
 import Foundation
 
+/// One player's place in the ranking.
 struct PolyRankEntry: Identifiable, Equatable {
     /// The player's user id.
     let id: String

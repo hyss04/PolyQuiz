@@ -9,6 +9,7 @@
 
 import Foundation
 
+/// What the app leaves for the widget. Both targets use this file.
 nonisolated struct WidgetSnapshot: Codable, Equatable, Sendable {
     static let appGroup = "group.Polytechnic.PolyQuiz"
     static let key = "widgetSnapshot"

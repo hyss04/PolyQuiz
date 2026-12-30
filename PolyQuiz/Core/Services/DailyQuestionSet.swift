@@ -11,6 +11,7 @@
 
 import Foundation
 
+/// Picks the questions of the daily challenge.
 enum DailyQuestionSet {
     /// One calendar for every phone, so everyone gets the same set.
     static let calendar: Calendar = {
@@ -19,6 +20,7 @@ enum DailyQuestionSet {
         return c
     }()
 
+    /// The same questions for everyone on the same day.
     static func questions(
         for date: Date,
         count: Int = 5,
@@ -28,10 +30,8 @@ enum DailyQuestionSet {
         let seed = UInt64((parts.year ?? 0) * 10_000 + (parts.month ?? 0) * 100 + (parts.day ?? 0))
         var generator = DailySeededGenerator(seed: seed)
 
-        // Sort first: question ids change on every launch, prompts don't,
-        // so the starting order (and therefore the shuffle) is identical everywhere.
-        let ordered = SampleQuestionBank.all.sorted { $0.prompt < $1.prompt }
-        return Array(ordered.shuffled(using: &generator).prefix(count))
+        // The list is in the same order on every phone, so the shuffle is identical everywhere.
+        return Array(SharedQuestionBank.all.shuffled(using: &generator).prefix(count))
     }
 }
 

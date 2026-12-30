@@ -46,10 +46,10 @@ final class EditProfileViewModel {
 
     init(user: User, uploader: PhotoUploading = CloudinaryUploader()) {
         username = user.name
-        favourites = Set(user.favouriteCategories)
+        favourites = Set(user.currentFavourites)
         savedPhotoURL = user.PFP
         originalName = user.name
-        originalFavourites = Set(user.favouriteCategories)
+        originalFavourites = Set(user.currentFavourites)
         self.uploader = uploader
     }
 
@@ -129,6 +129,7 @@ final class EditProfileViewModel {
         }
     }
 
+    /// Checks the username and sets its error.
     @discardableResult
     func validate() -> Bool {
         let name = username.trimmingCharacters(in: .whitespaces)

@@ -69,6 +69,7 @@ struct WelcomeView: View {
         }
     }
 
+    /// Logo, app name and subtitle.
     private var header: some View {
         VStack(spacing: 6) {
             Image(.logo)
@@ -451,6 +452,36 @@ struct AccountPendingView: View {
     }
 }
 
+// MARK: - Banned account
+
+/// Shown instead of the app while an admin has banned the account. The ban is followed live, so the
+/// app opens again by itself when an admin lifts it.
+struct AccountBannedView: View {
+    let onLogOut: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 28) {
+                StatusMessage(icon: "nosign",
+                              iconColor: .white,
+                              fill: Theme.danger,
+                              title: "Your account is banned",
+                              message: "An admin banned this account, so you can't use PolyQuiz with it. If you think this is a mistake, ask an admin to look at it again. Your games and profile are kept.")
+
+                Button("Back to Log In", action: onLogOut)
+                    .buttonStyle(PrimaryButtonStyle())
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 120)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 480)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Theme.background)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
 // MARK: - Small pieces used only by the forms above
 
 /// Button text that turns into a spinner while Firebase is working.
@@ -469,6 +500,7 @@ struct LoadingLabel: View {
     }
 }
 
+/// Email field with the right keyboard and no autocorrect.
 struct EmailField: View {
     @Binding var text: String
 
@@ -530,7 +562,7 @@ struct LabeledField<Content: View>: View {
                 .background(Theme.surface, in: .rect(cornerRadius: Theme.radius))
                 .overlay(
                     RoundedRectangle(cornerRadius: Theme.radius)
-                        .stroke(error == nil ? Theme.ink : Theme.danger, lineWidth: Theme.border)
+                        .stroke(error == nil ? Theme.outline : Theme.danger, lineWidth: Theme.border)
                 )
                 .accessibilityHint(error ?? "")
             if let error {
@@ -593,8 +625,8 @@ struct AuthModePicker: View {
                     Text(mode.rawValue)
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 38)
-                        .foregroundStyle(isSelected ? Color(.systemBackground) : Theme.ink)
-                        .background(isSelected ? Theme.ink : .clear,
+                        .foregroundStyle(isSelected ? Theme.onSelected : Theme.ink)
+                        .background(isSelected ? Theme.selected : .clear,
                                     in: .rect(cornerRadius: Theme.radius - 3))
                         .contentShape(.rect)
                 }
@@ -606,7 +638,7 @@ struct AuthModePicker: View {
         .background(Theme.muted, in: .rect(cornerRadius: Theme.radius))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.radius)
-                .stroke(Theme.ink, lineWidth: Theme.border)
+                .stroke(Theme.outline, lineWidth: Theme.border)
         )
     }
 }
@@ -624,9 +656,9 @@ struct ChipButton: View {
                 .fixedSize()
                 .padding(.horizontal, 16)
                 .frame(minHeight: 34)
-                .foregroundStyle(isSelected ? Color(.systemBackground) : Theme.ink)
-                .background(isSelected ? Theme.ink : Theme.surface, in: .capsule)
-                .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+                .foregroundStyle(isSelected ? Theme.onSelected : Theme.ink)
+                .background(isSelected ? Theme.selected : Theme.surface, in: .capsule)
+                .overlay(Capsule().stroke(Theme.outline, lineWidth: Theme.border))
                 .padding(.vertical, 5)                 // 34 pt chip + 10 pt = 44 pt to tap (HIG)
                 .contentShape(.rect)
         }
@@ -708,10 +740,10 @@ struct StatusMessage: View {
                 .frame(width: 96, height: 96)
                 .background(fill, in: .circle)
                 .background(Theme.surface, in: .circle)   // solid layer so the shadow doesn't show through
-                .overlay(Circle().stroke(Theme.ink, lineWidth: Theme.border))
+                .overlay(Circle().stroke(Theme.outline, lineWidth: Theme.border))
                 .background(
                     Circle()
-                        .fill(Theme.ink)
+                        .fill(Theme.shadow)
                         .offset(x: Theme.shadowOffset, y: Theme.shadowOffset)
                 )
                 .accessibilityHidden(true)
@@ -798,7 +830,7 @@ struct PrimaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         PressableButtonBody(configuration: configuration,
-                            fill: Theme.navy,
+                            fill: Theme.action,
                             textColor: .white,
                             isEnabled: isEnabled)
     }
@@ -835,11 +867,11 @@ private struct PressableButtonBody: View {
             .background(fill, in: .rect(cornerRadius: Theme.radius))
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.radius)
-                    .stroke(Theme.ink, lineWidth: Theme.border)
+                    .stroke(Theme.outline, lineWidth: Theme.border)
             )
             .background(
                 RoundedRectangle(cornerRadius: Theme.radius)
-                    .fill(Theme.ink)
+                    .fill(Theme.shadow)
                     .offset(x: Theme.shadowOffset - offset, y: Theme.shadowOffset - offset)
             )
             .offset(x: offset, y: offset)

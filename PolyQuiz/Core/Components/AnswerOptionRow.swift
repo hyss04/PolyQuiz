@@ -8,6 +8,7 @@
 
 import SwiftUI
 
+/// How an answer looks: normal, correct, wrong or faded.
 enum AnswerState {
     case idle
     case correct
@@ -15,12 +16,14 @@ enum AnswerState {
     case dimmed
 }
 
+/// One answer with its letter.
 struct AnswerOptionRow: View {
     let letter: String
     let text: String
     var state: AnswerState = .idle
     var action: () -> Void = {}
 
+    /// Background colour for the state.
     private var fill: Color {
         switch state {
         case .idle: return Theme.surface
@@ -57,7 +60,7 @@ struct AnswerOptionRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .stroke(state == .dimmed ? Theme.muted : Theme.ink, lineWidth: Theme.border)
+                            .stroke(state == .dimmed ? Theme.muted : Theme.outline, lineWidth: Theme.border)
                     )
 
                 Text(text)

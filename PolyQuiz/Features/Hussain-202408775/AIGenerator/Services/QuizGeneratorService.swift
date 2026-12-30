@@ -1,6 +1,7 @@
 import Foundation
 import FirebaseAILogic
 
+/// Makes questions. A protocol, so tests and previews can use a fake one.
 protocol PolyQuizGenerating {
     /// Returns only questions that can be played, so the list can be shorter than `count`.
     /// `avoiding` holds prompts the user already has.
@@ -13,14 +14,21 @@ protocol PolyQuizGenerating {
     ) async throws -> [PolyGeneratedQuestion]
 }
 
+/// What can go wrong, in words the user understands.
 enum PolyQuizGeneratorError: LocalizedError {
     case noUsableQuestions
     case requestFailed
 
+    /// The text shown in the app.
     var errorDescription: String? {
         switch self {
         case .noUsableQuestions: "No usable questions came back. Try a clearer topic."
-        case .requestFailed: "Check your connection and try again in a moment."
+        case .requestFailed:
+            #if DEBUG
+            "The AI didn't answer. Check your connection. On a new simulator, its App Check debug token must be added in Firebase first (see the README)."
+            #else
+            "The AI didn't answer. Check your connection and try again in a moment."
+            #endif
         }
     }
 }
@@ -29,6 +37,7 @@ enum PolyQuizGeneratorError: LocalizedError {
 final class GeminiQuizGeneratorService: PolyQuizGenerating {
     static let modelName = "gemini-3.5-flash-lite"
 
+    /// Asks Gemini for the questions and drops the ones that can't be played.
     func generateQuestions(
         topic: String,
         count: Int,
@@ -59,6 +68,7 @@ final class GeminiQuizGeneratorService: PolyQuizGenerating {
         return questions
     }
 
+    /// The JSON format the AI has to answer in.
     private static var schema: Schema {
         .object(properties: [
             "questions": .array(items: .object(properties: [
@@ -70,6 +80,7 @@ final class GeminiQuizGeneratorService: PolyQuizGenerating {
         ])
     }
 
+    /// The text that is sent to the AI.
     static func prompt(topic: String, count: Int, difficulty: AIDifficultyOption,
                        includeExplanations: Bool, avoiding: [String]) -> String {
         var lines = [
@@ -102,7 +113,9 @@ final class GeminiQuizGeneratorService: PolyQuizGenerating {
         .map { $0 }
     }
 
+    /// The AI's answer as JSON.
     private struct Answer: Decodable {
+        /// One question in the answer.
         struct Item: Decodable {
             let prompt: String
             let options: [String]

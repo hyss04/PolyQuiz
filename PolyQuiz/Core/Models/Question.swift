@@ -7,6 +7,7 @@
 
 import Foundation
 
+/// The three levels of a question.
 enum QuestionDifficulty: String, Codable, CaseIterable, Identifiable {
     case easy = "Easy"
     case medium = "Medium"
@@ -15,6 +16,7 @@ enum QuestionDifficulty: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// One question with its options, answer and explanation.
 struct QuizQuestion: Identifiable, Codable, Hashable {
     let id: String
     var prompt: String

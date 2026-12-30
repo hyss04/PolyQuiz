@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// Who is ranked: everyone, friends or one category.
 enum LeaderboardScope: String, CaseIterable, Identifiable {
     case global = "Global"
     case friends = "Friends"
@@ -7,6 +8,7 @@ enum LeaderboardScope: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// Which games count.
 enum LeaderboardPeriod: String, CaseIterable, Identifiable {
     case weekly = "Weekly"
     case monthly = "Monthly"
@@ -14,16 +16,15 @@ enum LeaderboardPeriod: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// The categories that can be ranked.
 enum QuizCategoryOption: String, CaseIterable, Identifiable {
-    case reasoning = "Reasoning"
+    case general = "General Knowledge"
     case bahrain = "Bahrain"
     case science = "Science"
-    case memory = "Memory"
-    case language = "Language"
-    case general = "General Knowledge"
     var id: String { rawValue }
 }
 
+/// What the list shows.
 enum LeaderboardLoadState: Equatable {
     case loading
     case loaded

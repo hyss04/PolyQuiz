@@ -8,6 +8,7 @@
 
 import SwiftUI
 
+/// The Practice tab and every screen it can open.
 struct PracticeTab: View {
     /// Set by Home and Profile buttons (see PracticeRequest.swift).
     @Binding var request: PracticeRequest?
@@ -29,7 +30,8 @@ struct PracticeTab: View {
                 onStart: { category, difficulty, timed in
                     requestedCount = nil
                     path = [.session(category: category, difficulty: difficulty, timed: timed)]
-                }
+                },
+                onOpenQuizzes: { path = [.quizzes] }
             )
             .pqNavigationBar("Practice")
             .toolbar {
@@ -49,17 +51,27 @@ struct PracticeTab: View {
                         category: category,
                         difficulty: difficulty,
                         timed: timed,
-                        count: requestedCount ?? 10
-                    ) { result in
-                        session.recordPractice(result)
-                        account.save(result)
-                        // Replace the whole stack so Back from the result goes to the categories.
-                        path = [.result(result)]
-                    }
+                        count: requestedCount ?? 10,
+                        onFinish: { finish($0) }
+                    )
 
-                case .result(let result):
+                case .quizzes:
+                    CreatedQuizzesView { quiz, timed in path.append(.quiz(quiz, timed: timed)) }
+
+                case .quiz(let quiz, let timed):
+                    PracticeSessionScreen(
+                        category: quiz.category,
+                        difficulty: quiz.difficulty,
+                        timed: timed,
+                        count: quiz.questions.count,
+                        provider: CreatedQuizProvider(quiz: quiz),
+                        onFinish: { finish($0, quiz: quiz) }
+                    )
+
+                case .result(let result, let quiz):
                     PracticeResultView(
                         result: result,
+                        quiz: quiz,
                         onNextLevel: {
                             requestedCount = nil
                             path = [.session(
@@ -95,17 +107,25 @@ struct PracticeTab: View {
                 : []
         }
     }
+
+    private func finish(_ result: PracticeResult, quiz: PlayableQuiz? = nil) {
+        session.recordPractice(result)
+        account.save(result, quizID: quiz?.id)
+        // Replace the whole stack so Back from the result goes to the categories.
+        path = [.result(result, quiz: quiz)]
+    }
 }
 
 extension SessionStore {
     /// Adds a finished practice game to the player's history (Profile, streak, mistakes).
-    func save(_ result: PracticeResult) {
+    func save(_ result: PracticeResult, quizID: String? = nil) {
         saveGame(
             category: result.category.rawValue,
             difficulty: result.difficulty.rawValue,
             answers: result.answers.map {
                 AnsweredQuestion(question: $0.prompt, selected: $0.selectedAnswer, correct: $0.correctAnswer)
-            }
+            },
+            quizID: quizID
         )
     }
 }

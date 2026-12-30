@@ -9,6 +9,7 @@
 
 import SwiftUI
 
+/// Result of the daily challenge with the streak.
 struct PerfectDayView: View {
     let score: Int
     let total: Int
@@ -48,11 +49,12 @@ struct PerfectDayView: View {
         .toolbar(.hidden, for: .tabBar)
     }
 
+    /// The star behind the result.
     private var burst: some View {
         ZStack {
             BadgeStarburstShape(points: 10, innerRatio: 0.62).fill(Theme.cyan)
             BadgeStarburstShape(points: 10, innerRatio: 0.62)
-                .stroke(Theme.ink, style: StrokeStyle(lineWidth: 3, lineJoin: .round))
+                .stroke(Theme.outline, style: StrokeStyle(lineWidth: 3, lineJoin: .round))
 
             VStack(spacing: Theme.Spacing.xs) {
                 Text("\(score) / \(total)")
@@ -62,6 +64,7 @@ struct PerfectDayView: View {
                     .lineLimit(1)
                 Text(title)
                     .font(.title3.bold())
+                    .foregroundStyle(Theme.navy)
             }
         }
         .frame(maxWidth: 320)
@@ -70,6 +73,7 @@ struct PerfectDayView: View {
         .accessibilityLabel(Text("\(title) \(score) out of \(total)"))
     }
 
+    /// Days in a row.
     private var streakCard: some View {
         HStack(spacing: Theme.Spacing.sm) {
             Image(systemName: "flame")

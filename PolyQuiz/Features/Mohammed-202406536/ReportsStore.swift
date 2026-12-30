@@ -9,15 +9,16 @@
 //  ReportStore.swift
 //  PolyQuiz
 //
-//  Reports sent by players about a question or another player, reviewed by the admin.
+//  Reports sent by players about a question, a created quiz or another player, reviewed by the admin.
 //
 //  Firestore layout:
-//    reports/{id}   type ("question" / "user"), targetID, title, reason, reporterID,
+//    reports/{id}   type ("question" / "quiz" / "user"), targetID, title, reason, reporterID,
 //                   status ("Open" / "Resolved"), resolution, createdAt
 //
 //  Other screens only need one of these buttons:
 //    ReportQuestionButton(question: "Which city …?")
-//    ReportUserButton(userID: player.id, name: player.name)
+//    ReportQuizButton(quizID: quiz.id, title: quiz.title)
+//    ReportUserButton(userID: player.id, name: player.name)      isCompact: true = only the flag
 //
 
 import SwiftUI
@@ -27,19 +28,21 @@ import FirebaseFirestore
 // MARK: - Model
 
 enum ReportType: String {
-    case question, user
+    case question, quiz, user
 
     var reasons: [String] {
         switch self {
         case .question: ["Wrong answer", "Typo", "Unclear question", "Offensive"]
+        case .quiz:     ["Wrong answers", "Offensive", "Spam or copied", "Wrong category"]
         case .user:     ["Offensive name", "Offensive photo", "Cheating"]
         }
     }
 }
 
+/// One report as it is saved in Firestore.
 struct PlayerReport: Identifiable {
     var id: String
-    var targetID: String             // the user id, or the question text in lowercase
+    var targetID: String             // the user or quiz id, or the question text in lowercase
     var title: String                // what the admin sees: the question or the player's name
     var reason: String
     var isOpen: Bool
@@ -47,7 +50,7 @@ struct PlayerReport: Identifiable {
     var createdAt: Date
 }
 
-/// All the reports about one question or one player.
+/// All the reports about one question, quiz or player.
 struct ReportGroup: Identifiable {
     var targetID: String
     var title: String
@@ -88,17 +91,19 @@ enum ReportStore {
         try await withTimeout(seconds: 10) { try await document.setData(data) }
     }
 
+    /// Calls `onChange` now and every time a report of this type changes.
     static func listen(_ type: ReportType,
                        onChange: @escaping (Result<[PlayerReport], Error>) -> Void) -> ListenerRegistration {
         reports.whereField("type", isEqualTo: type.rawValue).addSnapshotListener { snapshot, error in
             if let snapshot {
-                onChange(.success(snapshot.documents.map(report(from:)).sorted { $0.createdAt > $1.createdAt }))
+                onChange(.success(snapshot.documents.map { report(from: $0) }.sorted { $0.createdAt > $1.createdAt }))
             } else if let error {
                 onChange(.failure(error))
             }
         }
     }
 
+    /// A report from its Firestore document.
     private static func report(from document: QueryDocumentSnapshot) -> PlayerReport {
         let data = document.data()
         return PlayerReport(id: document.documentID,
@@ -147,6 +152,25 @@ enum ReportStore {
         return changed
     }
 
+    /// Takes a reported quiz out of the app. The creator sees the reason, and can fix it and send it again.
+    /// Returns false when the quiz doesn't exist any more.
+    static func unpublishQuiz(_ group: ReportGroup) async throws -> Bool {
+        let document = Firestore.firestore().collection("quizzes").document(group.targetID)
+        let snapshot = try await withTimeout(seconds: 10) { try await document.getDocument() }
+        guard snapshot.exists else { return false }
+        let reason = "Players reported it: \(group.mainReason)"
+        let reviewer = try CreatorQuizStore.userID()
+        try await withTimeout(seconds: 10) {
+            try await document.updateData(["status": CreatorQuizStatus.rejected.rawValue, "rejectionReason": reason,
+                                           "reviewedBy": reviewer, "reviewedAt": Timestamp(date: .now)])
+        }
+        if let creator = snapshot.get("creatorID") as? String {
+            try? await CreatorQuizStore.notify(creator, kind: .quizRejected, title: "Quiz unpublished",
+                                               message: "\(group.title) was taken down. \(reason)")
+        }
+        return true
+    }
+
     /// The same question always gives the same key, even with other capitals or spaces.
     static func key(for question: String) -> String {
         question.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -178,6 +202,7 @@ final class ReportListModel {
             .sorted { $0.reports[0].createdAt > $1.reports[0].createdAt }
     }
 
+    /// Starts listening for reports.
     func start() {
         guard GameFirebase.isAvailable, listener == nil else { return }
         isLoading = reports.isEmpty
@@ -212,41 +237,66 @@ struct ReportQuestionButton: View {
     }
 }
 
-struct ReportUserButton: View {
-    let userID: String
-    let name: String
+/// Button that reports a quiz.
+struct ReportQuizButton: View {
+    let quizID: String
+    let title: String
+    var isCompact = false
 
     var body: some View {
-        ReportButton(type: .user, targetID: userID, title: name, label: "Report player")
+        ReportButton(type: .quiz, targetID: quizID, title: title, label: "Report quiz", isCompact: isCompact)
     }
 }
 
+/// Button that reports a player.
+struct ReportUserButton: View {
+    let userID: String
+    let name: String
+    var isCompact = false
+
+    var body: some View {
+        ReportButton(type: .user, targetID: userID, title: name, label: "Report player", isCompact: isCompact)
+    }
+}
+
+/// The flag button both of them use; opens the sheet.
 private struct ReportButton: View {
     let type: ReportType
     let targetID: String
     let title: String
     let label: String
+    var isCompact = false            // only the flag, for lists
 
     @State private var showSheet = false
     @State private var isSent = false
 
     var body: some View {
         Button { showSheet = true } label: {
-            Label(isSent ? "Reported" : label, systemImage: isSent ? "checkmark" : "flag")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(isSent ? Color.secondary : Theme.danger)
-                .frame(minHeight: 44)
-                .contentShape(.rect)
+            Group {
+                if isCompact {
+                    Image(systemName: isSent ? "checkmark" : "flag")
+                        .font(.subheadline)
+                } else {
+                    Label(isSent ? "Reported" : label, systemImage: isSent ? "checkmark" : "flag")
+                        .font(.caption.weight(.semibold))
+                }
+            }
+            .foregroundStyle(isSent ? Color.secondary : Theme.danger)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(.rect)
+            .accessibilityLabel(isSent ? "\(title) reported" : "\(label): \(title)")
         }
         .buttonStyle(.plain)
         .disabled(isSent)
         .sheet(isPresented: $showSheet) {
             ReportSheet(type: type, targetID: targetID, title: title, label: label) { isSent = true }
                 .presentationDetents([.medium, .large])
+                .presentationBackground(Theme.sheet)
         }
     }
 }
 
+/// Asks for the reason and sends the report.
 private struct ReportSheet: View {
     let type: ReportType
     let targetID: String
@@ -298,6 +348,7 @@ private struct ReportSheet: View {
         .presentationDragIndicator(.visible)
     }
 
+    /// Sends the report, or shows why it failed.
     private func send() {
         isSending = true
         errorMessage = nil
@@ -329,7 +380,7 @@ struct AdminPill: View {
                 .padding(.horizontal, 18)
                 .padding(.vertical, 7)
                 .background(fill, in: .capsule)
-                .overlay(Capsule().stroke(Theme.ink, lineWidth: Theme.border))
+                .overlay(Capsule().stroke(Theme.outline, lineWidth: Theme.border))
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)
