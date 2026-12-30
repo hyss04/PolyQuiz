@@ -10,4 +10,5 @@ import Foundation
 enum PracticeRoute: Hashable {
     case session(category: QuizCategory, difficulty: QuestionDifficulty, timed: Bool)
     case result(PracticeResult)
+    case daily, levelXP, badges
 }

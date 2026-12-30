@@ -16,6 +16,7 @@ struct BadgeStats: Equatable {
     var currentStreak = 0
     var gamesPlayed = 0
     var perfectSessions = 0
+    var nightGames = 0
 }
 
 enum BadgeEngine {
@@ -32,7 +33,8 @@ enum BadgeEngine {
             guard let value = measuredProgress(for: old.id, stats: stats) else { continue }
 
             var badge = old
-            badge.progress = max(old.progress, value)
+            // Unlocked badges stay unlocked; locked ones show the current value.
+            badge.progress = old.isUnlocked ? old.progress : value
             result[index] = badge
 
             if !old.isUnlocked && badge.isUnlocked {
@@ -46,6 +48,7 @@ enum BadgeEngine {
         switch id {
         case "7streak", "dailyx7", "dailyx30": return stats.currentStreak
         case "100games": return stats.gamesPlayed
+        case "nightowl": return stats.nightGames
         case "perfect": return stats.perfectSessions
         default: return nil
         }

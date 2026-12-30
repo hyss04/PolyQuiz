@@ -85,6 +85,8 @@ struct PracticeView: View {
                     onStart(selected, difficulty, timed)
                 }
                 .buttonStyle(PQPrimaryButtonStyle())
+                .disabled(!filtered.contains(selected))
+                .opacity(filtered.contains(selected) ? 1 : 0.5)
                 .padding(.top, Theme.Spacing.sm)
             }
             .padding(Theme.Spacing.md)

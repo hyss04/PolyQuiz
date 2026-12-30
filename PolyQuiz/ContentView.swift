@@ -123,6 +123,7 @@ private struct MainTabView: View {
         }
         .tint(Color.navyLink)   // navy, cyan in dark mode
         .environment(practice)
+        .onAppear { if let id = session.user?.id { practice.restore(for: id) } }
         .fullScreenCover(isPresented: $showsAIGenerator) { PolyAIGeneratorView() }
     }
 

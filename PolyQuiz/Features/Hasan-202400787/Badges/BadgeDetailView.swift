@@ -47,6 +47,7 @@ struct BadgeDetailView: View {
                 VStack(spacing: Theme.Spacing.md) {
                     if !badge.isUnlocked, let action = BadgeRules.action(for: badge) {
                         Button(action.title) {
+                            session.badgeAction = action
                             session.selectedTab = action.tab
                         }
                         .buttonStyle(PQAccentButtonStyle())

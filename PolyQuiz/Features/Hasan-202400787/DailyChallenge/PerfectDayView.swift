@@ -17,7 +17,7 @@ struct PerfectDayView: View {
     var title: String = "Perfect day!"
     var streakNote: String = "New personal best"
     var onContinue: () -> Void = {}
-    var onShare: () -> Void = {}
+
 
     var body: some View {
         VStack(spacing: Theme.Spacing.md) {
@@ -36,7 +36,7 @@ struct PerfectDayView: View {
             VStack(spacing: Theme.Spacing.md) {
                 Button("Continue", action: onContinue)
                     .buttonStyle(PQPrimaryButtonStyle())
-                Button("Share result", action: onShare)
+                ShareLink("Share result", item: "I scored \(score)/\(total) on today's PolyQuiz Daily Challenge!")
                     .buttonStyle(PQSecondaryButtonStyle())
             }
         }
@@ -76,7 +76,7 @@ struct PerfectDayView: View {
                 .font(.title3.bold())
                 .foregroundStyle(Theme.danger)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Streak: \(streakDays) days")
+                Text("Streak: \(streakDays) \(streakDays == 1 ? "day" : "days")")
                     .font(.subheadline.bold())
                 Text(streakNote)
                     .font(.caption)

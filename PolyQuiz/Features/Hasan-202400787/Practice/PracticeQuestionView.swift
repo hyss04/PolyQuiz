@@ -15,6 +15,8 @@ struct PracticeQuestionView: View {
     let onFinish: (PracticeResult) -> Void
 
     @State private var explanation: ExplanationState = .idle
+    @State private var confirmQuit = false
+    @Environment(\.dismiss) private var dismiss
 
     init(
         session: PracticeSession,
@@ -66,6 +68,21 @@ struct PracticeQuestionView: View {
         }
         .background(Theme.background)
         .pqNavigationBar("Question \(session.currentIndex + 1) of \(session.total)")
+        .toolbar(.hidden, for: .tabBar)
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Back", systemImage: "chevron.left") { confirmQuit = true }
+            }
+        }
+        .alert("Leave this quiz?", isPresented: $confirmQuit) {
+            Button("Leave", role: .destructive) { dismiss() }
+            Button("Stay", role: .cancel) {}
+        } message: {
+            Text(session.mode == .dailyChallenge
+                 ? "You can resume while the app stays open."
+                 : "Your progress in this quiz will be lost.")
+        }
         .task(id: session.currentIndex) { await runTimer() }
         .task(id: session.revision) { await loadExplanation() }
     }
