@@ -14,6 +14,12 @@ enum HomeRoute: Hashable {
     case notifications
 }
 
+/// Pages opened by the role buttons on Home (Quiz Creators and Admins only).
+enum HomeRolePage: String, Identifiable {
+    case quizCreator, adminControls
+    var id: String { rawValue }
+}
+
 struct HomeView: View {
     /// Switches to another tab (Rooms, Profile).
     var onOpen: (AppTab) -> Void = { _ in }
@@ -25,6 +31,7 @@ struct HomeView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var viewModel = HomeViewModel()
     @State private var path: [HomeRoute] = []
+    @State private var rolePage: HomeRolePage?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -69,6 +76,27 @@ struct HomeView: View {
                 }
             }
             .navigationDestination(for: HomeRoute.self) { _ in NotificationsView() }
+            .fullScreenCover(item: $rolePage) { page in
+                NavigationStack {
+                    Group {
+                        switch page {
+                        case .quizCreator:
+                            MyQuizzesView()
+                        case .adminControls:
+                            ReviewDashboardView(onLogout: {
+                                rolePage = nil
+                                session.logOut()
+                            })
+                        }
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Close", systemImage: "xmark") { rolePage = nil }
+                                .tint(.white)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -92,6 +120,16 @@ struct HomeView: View {
                 Button("Join Room") { onOpen(.rooms) }
                     .buttonStyle(SecondaryButtonStyle())
                 Button("Create Room") { onOpen(.rooms) }
+                    .buttonStyle(PrimaryButtonStyle())
+            }
+
+            // Players and Challenge Hosts don't see these.
+            if user.userRole == .QuizCreator {
+                Button("Quiz Creator") { rolePage = .quizCreator }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
+            if user.userRole == .Admin {
+                Button("Admin Controls") { rolePage = .adminControls }
                     .buttonStyle(PrimaryButtonStyle())
             }
 
