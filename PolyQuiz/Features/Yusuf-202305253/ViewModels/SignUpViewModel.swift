@@ -24,7 +24,7 @@ extension UserRole {
 
     /// Quiz Creator and Challenge Host accounts wait for an admin before they can be used.
     var needsAdminApproval: Bool {
-        self == .QuizCreator || self == .ChallengeHost
+        self == .QuizCreator || self == .ChallengeHost || self == .Admin
     }
 }
 

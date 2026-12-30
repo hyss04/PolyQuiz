@@ -106,7 +106,9 @@ private struct MainTabView: View {
             }
             if session.user?.userRole == .Admin {
                 Tab("Admin", systemImage: "checkmark.shield", value: .admin) {
-                    ComingSoonView(title: "Admin", owner: "Mohammed — Feature 10")
+                    NavigationStack {
+                        ReviewDashboardView(onLogout: { session.logOut() })
+                    }
                 }
             } else {
                 Tab("Ranks", systemImage: "chart.bar", value: .ranks) {
