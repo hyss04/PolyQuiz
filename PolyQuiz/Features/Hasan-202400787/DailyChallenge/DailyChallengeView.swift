@@ -156,7 +156,7 @@ struct NextChallengeCountdown: View {
     }
 
     static func remainingText(from now: Date) -> String {
-        let next = Calendar.current.nextDate(
+        let next = DailyQuestionSet.calendar.nextDate(
             after: now,
             matching: DateComponents(hour: 0, minute: 0, second: 0),
             matchingPolicy: .nextTime

@@ -30,6 +30,48 @@ final class AppSessionStore {
     var dailyStreak = DailyStreak.sample(asOf: Date())
     /// Practice or daily sessions where every answer was right ("Perfect Score" badge).
     var perfectSessions = 0
+    var nightGames = 0
+    var badgeAction: BadgeAction?
+    /// Unfinished daily challenge, so leaving it doesn't restart it.
+    var dailyRun: PracticeSession?
+    var dailyRunDate = Date()
+    private var queuedBadges: [Badge] = []
+    private var storageKey: String?
+
+    private struct Saved: Codable {
+        var xp: Int, games: Int, perfect: Int, night: Int, best: Int
+        var pins: [String]
+        var badges: [Badge]
+        var levels: [QuizCategory: QuestionDifficulty]
+        var days: Set<Date>
+    }
+
+    /// Replaces the sample data with this player's progress (stored on this device).
+    func restore(for userID: String) {
+        let key = "progress.\(userID)"
+        guard storageKey != key else { return }
+        storageKey = key
+        let saved = UserDefaults.standard.data(forKey: key)
+            .flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
+        currentUser?.xp = saved?.xp ?? 0
+        currentUser?.gamesPlayed = saved?.games ?? 0
+        currentUser?.pinnedBadgeIDs = saved?.pins ?? []
+        perfectSessions = saved?.perfect ?? 0
+        nightGames = saved?.night ?? 0
+        practiceLevels = saved?.levels ?? [:]
+        dailyStreak = DailyStreak(completedDays: saved?.days ?? [], bestStreak: saved?.best ?? 0)
+        badges = saved?.badges ?? Badge.samples.map { var b = $0; b.progress = 0; return b }
+        newBadge = nil
+        refreshBadges()
+    }
+
+    private func persist() {
+        guard let storageKey, let user = currentUser else { return }
+        let saved = Saved(xp: user.xp, games: user.gamesPlayed, perfect: perfectSessions,
+                          night: nightGames, best: dailyStreak.bestStreak, pins: user.pinnedBadgeIDs,
+                          badges: badges, levels: practiceLevels, days: dailyStreak.completedDays)
+        UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: storageKey)
+    }
 
     init(
         currentUser: PolyUser? = PolyUser.sampleUsers.first,
@@ -57,10 +99,11 @@ final class AppSessionStore {
             user.pinnedBadgeIDs.append(badge.id)
         }
         currentUser = user
+        persist()
     }
 
     func dismissNewBadge() {
-        newBadge = nil
+        newBadge = queuedBadges.isEmpty ? nil : queuedBadges.removeFirst()
     }
 
     func setRole(_ role: UserRole) {
@@ -80,6 +123,7 @@ final class AppSessionStore {
         if result.total > 0 && result.correct == result.total {
             perfectSessions += 1
         }
+        if Calendar.current.component(.hour, from: Date()) < 5 { nightGames += 1 }
         refreshBadges()
     }
 
@@ -121,7 +165,8 @@ final class AppSessionStore {
         let stats = BadgeStats(
             currentStreak: dailyStreak.currentStreak(asOf: now),
             gamesPlayed: currentUser?.gamesPlayed ?? 0,
-            perfectSessions: perfectSessions
+            perfectSessions: perfectSessions,
+            nightGames: nightGames
         )
         let update = BadgeEngine.updated(badges, stats: stats)
         badges = update.badges
@@ -129,8 +174,8 @@ final class AppSessionStore {
         for badge in update.newlyUnlocked {
             currentUser?.xp += badge.rewardXP
         }
-        if let first = update.newlyUnlocked.first {
-            newBadge = first
-        }
+        queuedBadges += update.newlyUnlocked
+        if newBadge == nil, !queuedBadges.isEmpty { newBadge = queuedBadges.removeFirst() }
+        persist()
     }
 }

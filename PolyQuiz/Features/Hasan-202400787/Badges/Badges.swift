@@ -30,7 +30,7 @@ enum BadgeAction {
     /// reached from Profile until the Creator tab exists.
     var tab: AppTab {
         switch self {
-        case .dailyChallenge: return .home
+        case .dailyChallenge: return .practice
         case .practice: return .practice
         case .rooms: return .rooms
         case .createQuiz: return .profile

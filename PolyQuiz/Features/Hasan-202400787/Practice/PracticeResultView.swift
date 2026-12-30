@@ -25,7 +25,8 @@ struct PracticeResultView: View {
     }
 
     private var nextLevelTitle: String {
-        result.nextDifficulty == result.difficulty ? "Practice Again" : "Practice Next Level"
+        if result.nextDifficulty == result.difficulty { return "Practice Again" }
+        return result.nextDifficulty.rank > result.difficulty.rank ? "Practice Next Level" : "Practice Easier Level"
     }
 
     var body: some View {
@@ -56,6 +57,7 @@ struct PracticeResultView: View {
         }
         .background(Theme.background)
         .pqNavigationBar("Practice Result")
+        .toolbar(.hidden, for: .tabBar)
     }
 
     // MARK: Pieces

@@ -33,6 +33,8 @@ final class PracticeSession {
 
     private var records: [PracticeResult.Answer] = []
     private var speedBonuses = 0
+    /// Wall-clock end of the question, so leaving the screen doesn't pause the timer.
+    private var deadline = Date()
 
     init(
         category: QuizCategory,
@@ -49,6 +51,7 @@ final class PracticeSession {
         let shuffled = questions.map(Self.shuffledOptions)
         self.questions = shuffled
         self.timeRemaining = shuffled.first?.timeLimitSeconds ?? 0
+        self.deadline = Date().addingTimeInterval(Double(timeRemaining))
     }
 
     // MARK: Read
@@ -82,6 +85,8 @@ final class PracticeSession {
 
     func select(_ index: Int) {
         guard !isRevealed, currentQuestion.options.indices.contains(index) else { return }
+        tick()
+        if timed, timeRemaining == 0 { return timeOut() }
         selectedIndex = index
         let isCorrect = index == currentQuestion.correctIndex
         if timed, isCorrect, timeRemaining * 2 >= currentQuestion.timeLimitSeconds {
@@ -99,7 +104,7 @@ final class PracticeSession {
 
     func tick() {
         guard timed, !isRevealed, timeRemaining > 0 else { return }
-        timeRemaining -= 1
+        timeRemaining = max(Int(deadline.timeIntervalSinceNow.rounded(.up)), 0)
     }
 
     /// Moves to the next question. Returns the final result after the last one.
@@ -111,6 +116,7 @@ final class PracticeSession {
         selectedIndex = nil
         isRevealed = false
         timeRemaining = currentQuestion.timeLimitSeconds
+        deadline = Date().addingTimeInterval(Double(timeRemaining))
         revision += 1
         return nil
     }

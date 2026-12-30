@@ -27,6 +27,8 @@ struct PracticeRequest: Equatable {
     var questionCount: Int?
     /// true: start the quiz straight away. false: select the category and let the player choose the difficulty.
     var startsNow = false
+    /// true: open the Daily Challenge screen.
+    var isDaily = false
 
     /// A category chosen on Home, in Game Review or in My Mistakes.
     static func category(_ category: String) -> PracticeRequest {
@@ -38,6 +40,6 @@ struct PracticeRequest: Equatable {
     static func dailyChallenge(favourites: [String], hasPlayedToday: Bool, on date: Date = .now) -> PracticeRequest {
         let today = HomeViewModel.dailyCategory(favourites: favourites, on: date)
         guard !hasPlayedToday else { return .category(today) }
-        return PracticeRequest(category: today, questionCount: HomeViewModel.dailyQuestionCount, startsNow: true)
+        return PracticeRequest(category: today, questionCount: HomeViewModel.dailyQuestionCount, startsNow: true, isDaily: true)
     }
 }

@@ -12,10 +12,17 @@
 import Foundation
 
 enum DailyQuestionSet {
+    /// One calendar for every phone, so everyone gets the same set.
+    static let calendar: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "Asia/Bahrain") ?? .current
+        return c
+    }()
+
     static func questions(
         for date: Date,
         count: Int = 5,
-        calendar: Calendar = .current
+        calendar: Calendar = DailyQuestionSet.calendar
     ) -> [QuizQuestion] {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         let seed = UInt64((parts.year ?? 0) * 10_000 + (parts.month ?? 0) * 100 + (parts.day ?? 0))

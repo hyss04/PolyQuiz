@@ -34,13 +34,16 @@ struct PracticeTab: View {
             .pqNavigationBar("Practice")
             .toolbar {
                 Menu("More", systemImage: "ellipsis.circle") {
-                    NavigationLink("Daily Challenge") { DailyChallengeScreen() }
-                    NavigationLink("Level & XP") { LevelXPScreen() }
-                    NavigationLink("Badges") { BadgesScreen() }
+                    Button("Daily Challenge") { path.append(.daily) }
+                    Button("Level & XP") { path.append(.levelXP) }
+                    Button("Badges") { path.append(.badges) }
                 }
             }
             .navigationDestination(for: PracticeRoute.self) { route in
                 switch route {
+                case .daily: DailyChallengeScreen()
+                case .levelXP: LevelXPScreen()
+                case .badges: BadgesScreen()
                 case .session(let category, let difficulty, let timed):
                     PracticeSessionScreen(
                         category: category,
@@ -70,9 +73,19 @@ struct PracticeTab: View {
                 }
             }
         }
+        .onChange(of: session.badgeAction, initial: true) {
+            guard let action = session.badgeAction else { return }
+            if action == .dailyChallenge { path = [.daily] }
+            if action == .practice { path = [] }
+            session.badgeAction = nil
+        }
         .onChange(of: request, initial: true) {
             guard let request else { return }
             self.request = nil
+            if request.isDaily {
+                path = [.daily]
+                return
+            }
             guard let category = QuizCategory(rawValue: request.category) else { return }
             requestedCategory = category
             requestID = request.id

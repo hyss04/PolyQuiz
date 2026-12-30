@@ -28,8 +28,7 @@ struct DailyChallengeRunScreen: View {
                     xpEarned: outcome.xpEarned,
                     title: outcome.isPerfect ? "Perfect day!" : "Challenge complete!",
                     streakNote: outcome.isNewBestStreak ? "New personal best" : "Keep it going!",
-                    onContinue: { dismiss() },
-                    onShare: {} // TODO: share sheet
+                    onContinue: { dismiss() }
                 )
             } else if let practice {
                 PracticeQuestionView(session: practice) { result in
@@ -48,6 +47,10 @@ struct DailyChallengeRunScreen: View {
     private func start() {
         guard practice == nil, outcome == nil else { return }
 
+        if let run = session.dailyRun, DailyQuestionSet.calendar.isDateInToday(session.dailyRunDate) {
+            practice = run
+            return
+        }
         let questions = DailyQuestionSet.questions(for: Date())
         guard !questions.isEmpty, !session.dailyStreak.hasCompleted(on: Date()) else {
             dismiss()
@@ -60,9 +63,12 @@ struct DailyChallengeRunScreen: View {
             questions: questions,
             mode: .dailyChallenge
         )
+        session.dailyRun = practice
+        session.dailyRunDate = Date()
     }
 
     private func finish(with played: PracticeResult) {
+        session.dailyRun = nil
         if let result = session.completeDailyChallenge(correct: played.correct, total: played.total) {
             account.save(played)
             outcome = result
