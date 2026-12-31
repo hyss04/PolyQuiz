@@ -40,7 +40,7 @@ enum ReportType: String {
 }
 
 /// One report as it is saved in Firestore.
-struct PlayerReport: Identifiable {
+struct PlayerReport: Identifiable, Hashable {
     var id: String
     var targetID: String             // the user or quiz id, or the question text in lowercase
     var title: String                // what the admin sees: the question or the player's name
@@ -51,7 +51,7 @@ struct PlayerReport: Identifiable {
 }
 
 /// All the reports about one question, quiz or player.
-struct ReportGroup: Identifiable {
+struct ReportGroup: Identifiable, Hashable {
     var targetID: String
     var title: String
     var reports: [PlayerReport]      // newest first
@@ -66,6 +66,25 @@ struct ReportGroup: Identifiable {
         let most = counts.values.max() ?? 0
         return reports.first { counts[$0.reason] == most }?.reason ?? ""
     }
+
+    /// Every different reason, the most common one first: “Typo”, “Wrong answer”
+    var reasonsText: String {
+        let others = reports.map(\.reason).filter { $0 != mainReason }
+        let all = others.reduce(into: [mainReason]) { if !$0.contains($1) { $0.append($1) } }
+        return all.map { "“\($0)”" }.joined(separator: ", ")
+    }
+}
+
+/// A reported question and where it is used.
+struct ReportedQuestion: Identifiable, Hashable {
+    var group: ReportGroup
+    var question: CreatorQuestion
+    /// The live quizzes that have it.
+    var quizzes: [SubmittedQuiz]
+    /// Set when it is one of the app's own questions.
+    var builtInID: String?
+
+    var id: String { group.id }
 }
 
 // MARK: - Firestore
@@ -124,14 +143,69 @@ enum ReportStore {
         try await withTimeout(seconds: 10) { try await batch.commit() }
     }
 
-    /// Takes the question out of games by flagging it in every approved quiz that has it.
-    /// It is not deleted, so the creator can still fix it. Returns how many quizzes changed.
+    // MARK: Questions
+
+    /// The app's own question with this text, with its text of now. The old text is found too,
+    /// for reports sent before an edit. nil when it isn't one, or it was removed.
+    static func builtInQuestion(_ targetID: String) -> QuizQuestion? {
+        SharedQuestionBank.all.first { key(for: $0.prompt) == targetID }
+            ?? SharedQuestionBank.original.first { key(for: $0.prompt) == targetID }
+                .flatMap { SharedQuestionBank.question($0.id) }
+    }
+
+    /// The reported question, so the admin can see and change it. nil when it isn't used any more.
+    static func findQuestion(_ group: ReportGroup) async throws -> ReportedQuestion? {
+        await QuestionEdits.refresh()
+        let builtIn = builtInQuestion(group.targetID)
+        let query = Firestore.firestore().collection("quizzes")
+            .whereField("status", isEqualTo: CreatorQuizStatus.approved.rawValue)
+        let snapshot = try await withTimeout(seconds: 10) { try await query.getDocuments() }
+        let quizzes = snapshot.documents.compactMap { CreatorQuizStore.quiz(from: $0) }
+            .filter { quiz in quiz.questions.contains { key(for: $0.text) == group.targetID } }
+
+        let inQuiz = quizzes.first?.questions.first { key(for: $0.text) == group.targetID }
+        guard let question = inQuiz ?? builtIn.map(CreatorQuestion.init) else { return nil }
+        return ReportedQuestion(group: group, question: question, quizzes: quizzes, builtInID: builtIn?.id)
+    }
+
+    /// Saves the admin's version everywhere the question is used. The games use it straight away.
+    static func editQuestion(_ reported: ReportedQuestion, to edited: CreatorQuestion) async throws {
+        for quiz in reported.quizzes {
+            var draft = quiz.draft
+            draft.questions = replacing(reported.group.targetID, with: edited, in: draft.questions)
+            try await CreatorQuizStore.saveEdits(draft, creatorID: quiz.creatorID)
+        }
+        if let id = reported.builtInID {
+            try await QuestionEdits.save(QuestionEdit(prompt: edited.text, options: edited.options,
+                                                      correctIndex: edited.correctIndex,
+                                                      explanation: edited.explanation ?? ""), for: id)
+        }
+    }
+
+    /// The same list with the reported question changed. It keeps its id and is used in games again.
+    static func replacing(_ targetID: String, with edited: CreatorQuestion,
+                          in questions: [CreatorQuestion]) -> [CreatorQuestion] {
+        questions.map { question in
+            guard key(for: question.text) == targetID else { return question }
+            var changed = edited
+            changed.id = question.id
+            changed.isFlagged = false
+            return changed
+        }
+    }
+
+    /// Takes the question out of games: one of the app's own is removed, and in every approved quiz
+    /// it is flagged, so the creator can still fix it. Returns how many places changed.
     static func removeQuestion(_ targetID: String) async throws -> Int {
         let query = Firestore.firestore().collection("quizzes")
             .whereField("status", isEqualTo: CreatorQuizStatus.approved.rawValue)
         let snapshot = try await withTimeout(seconds: 10) { try await query.getDocuments() }
 
         var changed = 0
+        if let builtIn = builtInQuestion(targetID) {
+            try await QuestionEdits.save(.removing(builtIn), for: builtIn.id)
+            changed += 1
+        }
         for document in snapshot.documents {
             var questions = document.get("questions") as? [[String: Any]] ?? []
             let matches = questions.indices.filter { key(for: questions[$0]["prompt"] as? String ?? "") == targetID }

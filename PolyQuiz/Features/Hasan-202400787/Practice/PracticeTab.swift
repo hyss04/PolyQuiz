@@ -18,8 +18,6 @@ struct PracticeTab: View {
     @State private var path: [PracticeRoute] = []
     @State private var requestedCategory: QuizCategory?
     @State private var requestID: UUID?
-    /// Set only for a quiz started straight from a request.
-    @State private var requestedCount: Int?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -27,9 +25,8 @@ struct PracticeTab: View {
                 requestedCategory: requestedCategory,
                 requestID: requestID,
                 initialDifficulty: { session.practiceLevel(for: $0) },
-                onStart: { category, difficulty, timed in
-                    requestedCount = nil
-                    path = [.session(category: category, difficulty: difficulty, timed: timed)]
+                onStart: { category, difficulty, count, timed in
+                    path = [.session(category: category, difficulty: difficulty, count: count, timed: timed)]
                 },
                 onOpenQuizzes: { path = [.quizzes] }
             )
@@ -46,12 +43,12 @@ struct PracticeTab: View {
                 case .daily: DailyChallengeScreen()
                 case .levelXP: LevelXPScreen()
                 case .badges: BadgesScreen()
-                case .session(let category, let difficulty, let timed):
+                case .session(let category, let difficulty, let count, let timed):
                     PracticeSessionScreen(
                         category: category,
                         difficulty: difficulty,
                         timed: timed,
-                        count: requestedCount ?? 10,
+                        count: count,
                         onFinish: { finish($0) }
                     )
 
@@ -73,10 +70,10 @@ struct PracticeTab: View {
                         result: result,
                         quiz: quiz,
                         onNextLevel: {
-                            requestedCount = nil
                             path = [.session(
                                 category: result.category,
                                 difficulty: result.nextDifficulty,
+                                count: quiz == nil ? result.answers.count : 10,       // the same length again
                                 timed: result.timed
                             )]
                         },
@@ -101,9 +98,9 @@ struct PracticeTab: View {
             guard let category = QuizCategory(rawValue: request.category) else { return }
             requestedCategory = category
             requestID = request.id
-            requestedCount = request.questionCount
             path = request.startsNow
-                ? [.session(category: category, difficulty: session.practiceLevel(for: category), timed: false)]
+                ? [.session(category: category, difficulty: session.practiceLevel(for: category),
+                            count: request.questionCount ?? 10, timed: false)]
                 : []
         }
     }

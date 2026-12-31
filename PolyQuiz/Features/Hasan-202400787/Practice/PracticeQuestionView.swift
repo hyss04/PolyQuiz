@@ -39,13 +39,22 @@ struct PracticeQuestionView: View {
                     .padding(Theme.Spacing.md)
                     .pqCard()
 
-                ForEach(Array(session.currentQuestion.options.enumerated()), id: \.offset) { index, option in
-                    AnswerOptionRow(
-                        letter: letter(for: index),
-                        text: option,
-                        state: session.state(forOption: index)
-                    ) {
-                        session.select(index)
+                if let picture = session.currentQuestion.imageData {
+                    QuestionPicture(data: picture)
+                }
+
+                if session.currentQuestion.isTyped {
+                    TypedAnswerField(phase: session.typedPhase) { session.submit(typed: $0) }
+                        .id(session.currentIndex)        // an empty box for every question
+                } else {
+                    ForEach(Array(session.currentQuestion.options.enumerated()), id: \.offset) { index, option in
+                        AnswerOptionRow(
+                            letter: letter(for: index),
+                            text: option,
+                            state: session.state(forOption: index)
+                        ) {
+                            session.select(index)
+                        }
                     }
                 }
 
@@ -66,6 +75,7 @@ struct PracticeQuestionView: View {
             }
             .padding(Theme.Spacing.md)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(Theme.background)
         .pqNavigationBar("Question \(session.currentIndex + 1) of \(session.total)")
         .toolbar(.hidden, for: .tabBar)

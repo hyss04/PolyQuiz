@@ -10,9 +10,9 @@ import Testing
 @testable import PolyQuiz
 
 struct SharedQuestionBankTests {
-    @Test("Three categories, each with 20 easy, 20 medium and 20 hard questions")
+    @Test("Six categories, each with 20 easy, 20 medium and 20 hard questions")
     func sizes() {
-        #expect(QuizCategory.all == ["General Knowledge", "Bahrain", "Science"])
+        #expect(QuizCategory.all == ["General Knowledge", "Bahrain", "Science", "Math", "History", "Sports"])
         #expect(Room.Category.allCases.map(\.rawValue) == QuizCategory.all)
         #expect(CreatorCategory.allCases.map(\.rawValue) == QuizCategory.all)
         #expect(QuizCategoryOption.allCases.map(\.rawValue) == QuizCategory.all)
@@ -33,10 +33,10 @@ struct SharedQuestionBankTests {
             #expect(question.explanation?.isEmpty == false)
             #expect(question.prompt.hasSuffix("?"), "\(question.prompt)")
         }
-        #expect(Set(all.map(\.id)).count == 180)
-        #expect(Set(all.map { $0.prompt.lowercased() }).count == 180)
+        #expect(Set(all.map(\.id)).count == 360)
+        #expect(Set(all.map { $0.prompt.lowercased() }).count == 360)
         // the correct answer is not always the same letter
-        for index in 0..<4 { #expect(all.filter { $0.correctIndex == index }.count > 25) }
+        for index in 0..<4 { #expect(all.filter { $0.correctIndex == index }.count > 50) }
     }
 
     @Test("The mix for 10 questions is the one the group chose")

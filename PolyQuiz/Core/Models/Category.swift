@@ -8,11 +8,14 @@
 
 import Foundation
 
-/// The three categories used in the whole app.
+/// The six categories used in the whole app.
 enum QuizCategory: String, Codable, CaseIterable, Identifiable {
     case generalKnowledge = "General Knowledge"
     case bahrain = "Bahrain"
     case science = "Science"
+    case math = "Math"
+    case history = "History"
+    case sports = "Sports"
 
     var id: String { rawValue }
 
@@ -31,6 +34,9 @@ enum QuizCategory: String, Codable, CaseIterable, Identifiable {
         case .generalKnowledge: "lightbulb"
         case .bahrain: "mappin.and.ellipse"
         case .science: "flask"
+        case .math: "function"
+        case .history: "building.columns"
+        case .sports: "figure.run"
         }
     }
 }

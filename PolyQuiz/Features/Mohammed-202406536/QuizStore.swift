@@ -189,6 +189,20 @@ enum CreatorQuizStore {
         }
     }
 
+    /// Saves an admin's changes to a quiz that is live. It stays live, and the creator is told.
+    static func saveEdits(_ draft: CreatorDraft, creatorID: String) async throws {
+        let uid = try userID()
+        var data = try fields(for: draft)
+        data["reviewedBy"] = uid
+        data["reviewedAt"] = Timestamp(date: .now)
+        let saved = data, document = quizzes.document(draft.id)
+        try await withTimeout(seconds: 15) { try await document.updateData(saved) }
+        if creatorID != uid {
+            try? await notify(creatorID, kind: .general, title: "Quiz edited",
+                              message: "An admin changed \(draft.name). It is still live.")
+        }
+    }
+
     /// Adds a message to another user's Notifications screen (Yusuf's AppNotification, F2).
     static func notify(_ uid: String, kind: AppNotification.Kind, title: String, message: String) async throws {
         let notification = AppNotification(kind: kind, title: title, message: message)
@@ -199,6 +213,12 @@ enum CreatorQuizStore {
     }
 
     // MARK: Reading
+
+    /// One quiz. nil when it was deleted.
+    static func load(_ id: String) async throws -> SubmittedQuiz? {
+        let document = quizzes.document(id)
+        return quiz(from: try await withTimeout(seconds: 10) { try await document.getDocument() })
+    }
 
     /// Live list. `creatorID` nil = every quiz (admin only).
     static func listen(creatorID: String?,

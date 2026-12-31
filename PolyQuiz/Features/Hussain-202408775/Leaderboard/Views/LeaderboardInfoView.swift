@@ -12,7 +12,7 @@ struct LeaderboardInfoView: View {
                 row("trophy", "Top three", "The three players with the most points stand on the podium. Everyone else is in the list below. Players with the same points share a rank.")
                 row("calendar", "Weekly and monthly", "Weekly points start again every Monday and monthly points on the 1st. All-time points never reset.")
                 row("clock", "Daily refresh", "The leaderboard refreshes every day at 12 AM, Bahrain time. You can also pull down to refresh it.")
-                row("person.2", "Friends", "Tap a player to see their profile or add them as a friend, then open Friends to compare.")
+                row("person.2", "Friends", "Open Friends to compare yourself with the players you added. Tap a player, or \u{201C}Find and add friends\u{201D}, to add someone.")
                 row("eye.slash", "Privacy", "Turn off \u{201C}Show my stats to other players\u{201D} in Settings to leave the leaderboard.")
                 }
                 .listRowBackground(Theme.surface)

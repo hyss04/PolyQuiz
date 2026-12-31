@@ -46,18 +46,17 @@ struct PlayableQuiz: Identifiable, Hashable {
     }
 
     /// nil when the quiz has no question that can be played.
-    /// Flagged questions are left out, and so are questions with a picture: the games only show text.
+    /// Flagged and broken questions are left out. One option = "Type answer".
     init?(_ quiz: SubmittedQuiz) {
         let category = QuizCategory(rawValue: quiz.category) ?? .generalKnowledge
         let difficulty = QuestionDifficulty(rawValue: quiz.difficulty) ?? .medium
         let questions = quiz.questions.compactMap { question -> QuizQuestion? in
             let options = Array(question.options.prefix(4))
-            guard !question.isFlagged, question.imageData == nil, !question.text.isEmpty,
-                  options.count >= 2, options.indices.contains(question.correctIndex) else { return nil }
+            guard !question.isFlagged, !question.text.isEmpty, options.indices.contains(question.correctIndex) else { return nil }
             return QuizQuestion(id: question.id, prompt: question.text, options: options,
                                 correctIndex: question.correctIndex, difficulty: difficulty,
                                 timeLimitSeconds: quiz.secondsPerQuestion, explanation: question.explanation,
-                                category: category)
+                                category: category, imageData: question.imageData)
         }
         guard !questions.isEmpty else { return nil }
         self.init(id: quiz.id, title: quiz.title, creatorName: quiz.creatorName, creatorID: quiz.creatorID,
@@ -102,6 +101,7 @@ enum QuestionBank {
         guard GameFirebase.isAvailable else { return }
         do {
             _ = try await GameFirebase.shared.signIn()
+            await QuestionEdits.refresh()          // questions an admin edited or removed
             let snapshot = try await Firestore.firestore().collection("quizzes")
                 .whereField("status", isEqualTo: QuizReviewStatus.approved.rawValue)
                 .getDocuments()
@@ -113,6 +113,21 @@ enum QuestionBank {
         } catch {
             print("Approved quizzes could not be loaded: \(error)")
         }
+    }
+
+    /// The pictures of a quiz, by question id. They are not saved with the room, because the room
+    /// is sent to every phone each time a player answers and must stay small.
+    static func pictures(quizID: String) async -> [String: Data] {
+        if let quiz = created.first(where: { $0.id == quizID }) { return pictures(in: quiz) }
+        guard GameFirebase.isAvailable,
+              let document = try? await Firestore.firestore().collection("quizzes").document(quizID).getDocument(),
+              let quiz = CreatorQuizStore.quiz(from: document).flatMap(PlayableQuiz.init) else { return [:] }
+        return pictures(in: quiz)
+    }
+
+    static func pictures(in quiz: PlayableQuiz) -> [String: Data] {
+        Dictionary(quiz.questions.compactMap { question in question.imageData.map { (question.id, $0) } },
+                   uniquingKeysWith: { first, _ in first })
     }
 
     /// Mixed questions for one game. `seed` = room code (or tournament code + round),
@@ -140,7 +155,8 @@ extension Room.Difficulty {
 
 extension QuizQuestion {
     var gameQuestion: GameQuestion {
-        GameQuestion(id: id, text: prompt, options: options, correctIndex: correctIndex)
+        GameQuestion(id: id, text: prompt, options: options, correctIndex: correctIndex,
+                     hasPicture: imageData != nil)
     }
 }
 

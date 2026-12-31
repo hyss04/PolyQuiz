@@ -14,6 +14,9 @@ enum CreatorCategory: String, CaseIterable, Identifiable, Codable {
     case general = "General Knowledge"
     case bahrain = "Bahrain"
     case science = "Science"
+    case math = "Math"
+    case history = "History"
+    case sports = "Sports"
 
     var id: Self { self }
 }
@@ -39,11 +42,23 @@ struct CreatorQuestion: Identifiable, Codable, Hashable {
 }
 
 extension CreatorQuestion {
+    /// Which kind it is; the options decide it.
+    var type: CreatorQuestionType {
+        if options == ["True", "False"] { return .trueFalse }
+        return options.count == 1 ? .typeAnswer : .multipleChoice
+    }
+
     /// A question made by the AI Generator.
     init(_ question: PolyGeneratedQuestion) {
         self.init(id: question.id.uuidString, text: question.prompt, options: question.options,
                   correctIndex: question.correctIndex,
                   explanation: question.explanation.isEmpty ? nil : question.explanation)
+    }
+
+    /// One of the app's own questions, to show or edit it.
+    init(_ question: QuizQuestion) {
+        self.init(id: question.id, text: question.prompt, options: question.options,
+                  correctIndex: question.correctIndex, explanation: question.explanation)
     }
 }
 
@@ -70,9 +85,8 @@ struct QuizCreator: View {
     @State private var secondsPerQuestion: Double
     @State private var questions: [CreatorQuestion]
 
-    @State private var showingQuestionSheet = false
+    @State private var questionSheet: QuestionSheet?
     @State private var showingAIGenerator = false
-    @State private var editingQuestion: CreatorQuestion?
     @State private var isSubmitting = false
     @Environment(SessionStore.self) private var session: SessionStore?     // nil in previews
     @State private var isSent: Bool            // waiting for the admin, so nothing can be changed
@@ -97,6 +111,18 @@ struct QuizCreator: View {
         _questions = State(initialValue: editing?.questions ?? [])
     }
 
+    /// The question form: empty, or with the question to change.
+    private enum QuestionSheet: Identifiable {
+        case new
+        case edit(CreatorQuestion)
+
+        var id: String { question?.id ?? "new" }
+        var question: CreatorQuestion? {
+            if case .edit(let question) = self { return question }
+            return nil
+        }
+    }
+
     private var seconds: Int { Int(secondsPerQuestion) }
     private var isLocked: Bool { isSent || isSubmitting }
 
@@ -109,7 +135,7 @@ struct QuizCreator: View {
                     difficultyField
                 }
                 .disabled(isLocked)
-                questionsSection              // can still be scrolled when the quiz is sent
+                questionsSection
                 Group {
                     actionButtons
                     timeSlider
@@ -124,8 +150,8 @@ struct QuizCreator: View {
         .scrollDismissesKeyboard(.interactively)
         .gameNavBar(isNew ? "Create Quiz" : "Edit Quiz")
         .gameBanner($banner)
-        .sheet(isPresented: $showingQuestionSheet) {
-            AddQuestionView(editing: editingQuestion) { saved in
+        .sheet(item: $questionSheet) { sheet in
+            AddQuestionView(editing: sheet.question) { saved in
                 if let index = questions.firstIndex(where: { $0.id == saved.id }) {
                     questions[index] = saved
                 } else {
@@ -162,8 +188,7 @@ struct QuizCreator: View {
 
     private var titleMissing: Bool { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    /// Rooms can only play questions with options, so "Type answer" does not count.
-    private var tooFewQuestions: Bool { questions.filter { $0.options.count >= 2 }.count < 5 }
+    private var tooFewQuestions: Bool { questions.count < 5 }
 
     /// Sends the quiz to an admin, or shows what is missing.
     private func submit() {
@@ -266,20 +291,12 @@ struct QuizCreator: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 20)
-            } else if questions.count <= 2 {
-                questionRows
             } else {
-                // about 2 questions are visible, the rest scroll
-                ScrollView { questionRows.padding(1) }
-                    .frame(height: 126)
-                Text("Showing 2 of \(questions.count) · scroll for more")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
+                questionRows              // all of them; the whole page scrolls
             }
 
             if showErrors && tooFewQuestions {
-                errorLabel("Add at least 5 multiple choice or True / False questions. Type answer can't be played in Rooms yet.")
+                errorLabel("Add at least 5 questions")
             }
         }
     }
@@ -306,24 +323,22 @@ struct QuizCreator: View {
 
     /// One question in the list, with Edit and Delete.
     private func questionRow(index: Int, question: CreatorQuestion) -> some View {
-        let kind = question.options == ["True", "False"]
-            ? "True / False"
-            : question.options.count == 1 ? "Type answer" : "\(question.options.count) options"
+        let kind = question.type == .multipleChoice ? "\(question.options.count) options" : question.type.rawValue
+        let picture = question.imageData == nil ? "" : " · Picture"
 
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(question.text)
+                Text("\(index + 1). \(question.text)")
                     .font(.caption.bold())
                     .lineLimit(2)
-                Text("\(kind) · \(seconds)s")
+                Text("\(kind) · \(seconds)s\(picture)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
-                editingQuestion = question
-                showingQuestionSheet = true
+                questionSheet = .edit(question)
             } label: {
                 Image(systemName: "pencil")
                     .frame(width: 36, height: 36)
@@ -354,8 +369,7 @@ struct QuizCreator: View {
     private var actionButtons: some View {
         HStack(spacing: 12) {
             Button("+ Add Question") {
-                editingQuestion = nil
-                showingQuestionSheet = true
+                questionSheet = .new
             }
             .buttonStyle(.quizSecondary)
 
@@ -399,6 +413,8 @@ struct AddQuestionView: View {
     @Environment(\.dismiss) private var dismiss
 
     private let editing: CreatorQuestion?
+    /// false for the app's own questions, which have no pictures.
+    private let allowsPicture: Bool
     var onSave: (CreatorQuestion) -> Void
 
     @State private var type: CreatorQuestionType
@@ -407,23 +423,30 @@ struct AddQuestionView: View {
     @State private var correctIndex: Int?         // multiple choice
     @State private var trueFalseIndex: Int?       // 0 = True, 1 = False
     @State private var typedAnswer: String
-    @State private var explanation: String        // true / false
+    @State private var explanation: String
     @State private var imageData: Data?
     @State private var photoItem: PhotosPickerItem?
+    @State private var isLoadingPhoto = false
+    @State private var photoFailed = false
 
     private let letters = ["A", "B", "C", "D"]
     private let trueFalseOptions = ["True", "False"]
 
-    init(editing: CreatorQuestion? = nil, onSave: @escaping (CreatorQuestion) -> Void) {
+    init(editing: CreatorQuestion? = nil, allowsPicture: Bool = true,
+         onSave: @escaping (CreatorQuestion) -> Void) {
         self.editing = editing
+        self.allowsPicture = allowsPicture
         self.onSave = onSave
 
-        let isTrueFalse = editing?.options == ["True", "False"]
-        let isTyped = editing?.options.count == 1
-        _type = State(initialValue: isTrueFalse ? .trueFalse : isTyped ? .typeAnswer : .multipleChoice)
+        let type = editing?.type ?? .multipleChoice
+        let isTrueFalse = type == .trueFalse
+        let isTyped = type == .typeAnswer
+        // always four boxes, also for a question saved with fewer options
+        let choices = type == .multipleChoice ? editing?.options ?? [] : []
+        _type = State(initialValue: type)
         _typedAnswer = State(initialValue: isTyped ? editing?.options[0] ?? "" : "")
         _questionText = State(initialValue: editing?.text ?? "")
-        _options = State(initialValue: isTrueFalse || isTyped ? ["", "", "", ""] : editing?.options ?? ["", "", "", ""])
+        _options = State(initialValue: Array((choices + ["", "", "", ""]).prefix(4)))
         _correctIndex = State(initialValue: isTrueFalse || isTyped ? nil : editing?.correctIndex)
         _trueFalseIndex = State(initialValue: isTrueFalse ? editing?.correctIndex : nil)
         _imageData = State(initialValue: editing?.imageData)
@@ -436,13 +459,19 @@ struct AddQuestionView: View {
 
         switch type {
         case .multipleChoice:
-            return correctIndex != nil
+            return correctIndex != nil && !hasSameOptions
                 && options.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         case .trueFalse:
             return trueFalseIndex != nil
         case .typeAnswer:
             return !typedAnswer.trimmingCharacters(in: .whitespaces).isEmpty
         }
+    }
+
+    /// Two equal options would make one right answer count as wrong.
+    private var hasSameOptions: Bool {
+        let filled = options.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+        return Set(filled).count < filled.count
     }
 
     var body: some View {
@@ -454,19 +483,13 @@ struct AddQuestionView: View {
 
                 typePicker
 
+                questionField
                 switch type {
-                case .multipleChoice:
-                    questionField
-                    multipleChoiceSection
-                case .trueFalse:
-                    questionField
-                    trueFalseSection
-                    extrasSection
-                case .typeAnswer:
-                    questionField
-                    typeAnswerSection
+                case .multipleChoice: multipleChoiceSection
+                case .trueFalse: trueFalseSection
+                case .typeAnswer: typeAnswerSection
                 }
-
+                extrasSection
                 actionButtons
             }
             .padding()
@@ -536,6 +559,12 @@ struct AddQuestionView: View {
                 }
                 .modifier(BorderedBox(isSelected: correctIndex == i))
             }
+
+            if hasSameOptions {
+                Label("Two options are the same", systemImage: "exclamationmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(Theme.danger)
+            }
         }
     }
 
@@ -567,6 +596,9 @@ struct AddQuestionView: View {
             label("Answer")
             TextField("Type the answer", text: $typedAnswer)
                 .modifier(BorderedBox())
+            Text("Keep it short. Capital letters and extra spaces don't matter, spelling does.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -579,6 +611,13 @@ struct AddQuestionView: View {
                     .modifier(BorderedBox())
             }
 
+            if allowsPicture { pictureSection }
+        }
+    }
+
+    /// Add, change or remove the picture.
+    private var pictureSection: some View {
+        Group {
             PhotosPicker(selection: $photoItem, matching: .images) {
                 Label(imageData == nil ? "Add image (optional)" : "Change image",
                       systemImage: "photo")
@@ -590,6 +629,15 @@ struct AddQuestionView: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .disabled(isLoadingPhoto)
+
+            if isLoadingPhoto {
+                ProgressView("Loading picture…").font(.caption).frame(maxWidth: .infinity)
+            } else if photoFailed {
+                Label("This picture could not be opened. Try another one.", systemImage: "exclamationmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(Theme.danger)
+            }
 
             if let imageData, let image = UIImage(data: imageData) {
                 Image(uiImage: image)
@@ -611,7 +659,7 @@ struct AddQuestionView: View {
         VStack(spacing: 10) {
             Button(editing == nil ? "Add" : "Save", action: save)
                 .buttonStyle(.quizPrimary)
-                .disabled(!isValid)
+                .disabled(!isValid || isLoadingPhoto)
 
             Button("Cancel") { dismiss() }
                 .buttonStyle(.quizSecondary)
@@ -628,7 +676,7 @@ struct AddQuestionView: View {
     private func radio(isOn: Bool) -> some View {
         Image(systemName: isOn ? "largecircle.fill.circle" : "circle")
             .font(.title3)
-            .foregroundStyle(isOn ? Theme.navy : Theme.ink)
+            .foregroundStyle(isOn ? Color.navyLink : Theme.ink)
     }
 
     /// Gives the finished question back to the quiz.
@@ -647,9 +695,9 @@ struct AddQuestionView: View {
                 : options.map { $0.trimmingCharacters(in: .whitespaces) },
             correctIndex: correct)
 
-        question.imageData = isTrueFalse ? imageData : nil
+        question.imageData = imageData
         let why = explanation.trimmingCharacters(in: .whitespacesAndNewlines)
-        question.explanation = isTrueFalse && !why.isEmpty ? why : nil
+        question.explanation = why.isEmpty ? nil : why
 
         onSave(question)
         dismiss()
@@ -658,10 +706,16 @@ struct AddQuestionView: View {
     /// Loads the chosen picture and makes it small enough for Firestore.
     private func loadImage(from item: PhotosPickerItem?) {
         guard let item else { return }
+        isLoadingPhoto = true
+        photoFailed = false
 
         Task {
+            defer { isLoadingPhoto = false }
             guard let data = try? await item.loadTransferable(type: Data.self),
-                  let image = UIImage(data: data) else { return }
+                  let image = UIImage(data: data) else {
+                photoFailed = true
+                return
+            }
 
             // Shrink big photos so the quiz stays small
             let scale = min(1, 800 / max(image.size.width, image.size.height))

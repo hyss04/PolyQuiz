@@ -2,7 +2,8 @@
 //  AdminAccounts.swift
 //  PolyQuiz
 //
-//  Accounts screen for admins: approve new accounts, handle reported players, ban and unban.
+//  Accounts screen for admins: approve new accounts, edit a profile, change roles, ban and unban.
+//  Reported players are in Reports, which opens the same account page.
 //
 //  A banned account has status "pending" and isSuspended = true on users/{uid}. ContentView shows it
 //  AccountBannedView instead of the app, and the Firestore rules stop it from changing its own document.
@@ -186,6 +187,40 @@ final class AdminAccountsModel {
                                            message: "Your \(role.title) request was not approved. You can ask again in Settings.")
     }
 
+    /// What is wrong with a name an admin typed. nil when it can be saved.
+    static func nameError(_ name: String) -> String? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { return "Enter a name" }
+        return name.count > 30 ? "Use 30 characters or fewer" : nil
+    }
+
+    /// Changes the name and can take the photo away, also on the player's quizzes. The player is told.
+    func editProfile(of user: User, name: String, removePhoto: Bool) async -> Bool {
+        savingID = user.id
+        defer { savingID = nil }
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let database = Firestore.firestore()
+        do {
+            var changes: [String: Any] = ["name": name]
+            if removePhoto { changes["PFP"] = FieldValue.delete() }
+            let fields = changes, document = database.collection("users").document(user.id)
+            try await withTimeout(seconds: 10) { try await document.updateData(fields) }
+        } catch {
+            banner = GameBanner(title: "Could not save", message: error.localizedDescription, style: .error)
+            return false
+        }
+        // quizzes keep a copy of the creator's name
+        if name != user.name,
+           let quizzes = try? await database.collection("quizzes").whereField("creatorID", isEqualTo: user.id).getDocuments() {
+            for quiz in quizzes.documents { try? await quiz.reference.updateData(["creatorName": name]) }
+        }
+        banner = GameBanner(title: "Profile saved", message: "\(name)'s app changes by itself.")
+        let what = [name != user.name ? "Your name is now \(name)." : nil,
+                    removePhoto ? "Your photo was removed." : nil].compactMap(\.self).joined(separator: " ")
+        try? await CreatorQuizStore.notify(user.id, kind: .general, title: "An admin edited your profile", message: what)
+        return true
+    }
+
     /// Locks the account for good and hides it from this list.
     func remove(_ user: User) async -> Bool {
         savingID = user.id
@@ -244,10 +279,7 @@ struct AdminAccountsView: View {
     @State private var part: Part = .approvals
     @State private var search = ""
     @State private var model = AdminAccountsModel()
-    @State private var reports = ReportListModel(.user)
-    @State private var banning: ReportGroup?
     @State private var openedID: String?         // the account page that is open
-    @Environment(SessionStore.self) private var session: SessionStore?     // nil in previews
 
     var body: some View {
         ScrollView {
@@ -270,7 +302,6 @@ struct AdminAccountsView: View {
                     }
                     ForEach(model.waiting, id: \.id) { approvalCard($0) }
                     ForEach(model.roleRequests, id: \.id) { roleCard($0) }
-                    reportedUsers
                 } else if part == .users {
                     searchField
                     let shown = model.users(matching: search)
@@ -287,88 +318,9 @@ struct AdminAccountsView: View {
         }
         .gameNavBar("Accounts")
         .gameBanner($model.banner)
-        .onAppear {
-            model.start(viewer: "list")
-            reports.start()
-        }
-        .onDisappear {
-            model.stop(viewer: "list")
-            reports.stop()
-        }
+        .onAppear { model.start(viewer: "list") }
+        .onDisappear { model.stop(viewer: "list") }
         .navigationDestination(item: $openedID) { AdminAccountDetailView(model: model, userID: $0) }
-        .alert("Ban this player?",
-               isPresented: Binding(get: { banning != nil }, set: { if !$0 { banning = nil } }),
-               presenting: banning) { group in
-            Button("Ban", role: .destructive) { ban(group) }
-            Button("Cancel", role: .cancel) {}
-        } message: { group in
-            Text("\(group.title) can't use PolyQuiz until an admin unbans the account.")
-        }
-    }
-
-    // MARK: Reported users
-
-    @ViewBuilder
-    private var reportedUsers: some View {
-        Text("Reported users")
-            .font(.headline)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 8)
-
-        if let message = reports.errorMessage {
-            Text(message).font(.subheadline).foregroundStyle(Theme.danger)
-        } else if reports.open.isEmpty {
-            Text("No reported users")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        ForEach(reports.open) { reportCard($0) }
-    }
-
-    /// A reported player with Dismiss and Ban.
-    private func reportCard(_ group: ReportGroup) -> some View {
-        let user = model.users.first { $0.id == group.targetID }
-        // not for deleted accounts, already banned ones, or the admin's own account
-        let canBan = user != nil && model.banned[group.targetID] == nil
-            && group.targetID != session?.user?.id
-
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(user?.name ?? group.title).font(.subheadline.bold())
-            Text("\(user?.userRole.title ?? "Deleted account") · reported \(group.timesText) for \(group.mainReason.lowercased())")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                if canBan {
-                    AdminPill(title: "Ban", fill: Theme.danger, textColor: .white) { banning = group }
-                }
-                AdminPill(title: "Dismiss") { resolve(group, "Dismissed") }
-            }
-            .disabled(model.savingID != nil)
-        }
-        .foregroundStyle(Theme.ink)
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .pqCard()
-    }
-
-    private func ban(_ group: ReportGroup) {
-        guard let user = model.users.first(where: { $0.id == group.targetID }) else { return }
-        Task {
-            if await model.ban(user) { resolve(group, "Banned") }
-        }
-    }
-
-    /// Closes every report about this player.
-    private func resolve(_ group: ReportGroup, _ resolution: String) {
-        Task {
-            do {
-                try await ReportStore.resolve(group, resolution: resolution)
-            } catch {
-                model.banner = GameBanner(title: "Could not close the report",
-                                          message: error.localizedDescription, style: .error)
-            }
-        }
     }
 
     // MARK: Accounts
@@ -498,12 +450,15 @@ struct AdminAccountsView: View {
 struct AdminAccountDetailView: View {
     @Bindable var model: AdminAccountsModel
     let userID: String
+    /// Told what was done ("Banned"), so Reports can close the report.
+    var onHandled: (String) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
     @Environment(SessionStore.self) private var session: SessionStore?     // nil in previews
     @State private var newRole: UserRole?
     @State private var confirmBan = false
     @State private var confirmRemove = false
+    @State private var editing: User?
 
     private let roles: [UserRole] = [.Player, .QuizCreator, .ChallengeHost, .Admin]
 
@@ -526,6 +481,8 @@ struct AdminAccountDetailView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
+                        Button("Edit profile") { editing = user }
+                            .buttonStyle(.gameSecondary)
                         roleMenu(user)
                         buttons(user)
                     }
@@ -547,6 +504,11 @@ struct AdminAccountDetailView: View {
         .gameBanner($model.banner)
         .onAppear { model.start(viewer: "detail") }
         .onDisappear { model.stop(viewer: "detail") }
+        .sheet(item: $editing) { user in
+            AdminEditProfileView(model: model, user: user) { onHandled("Profile edited") }
+                .presentationDetents([.medium, .large])
+                .presentationBackground(Theme.sheet)
+        }
         .alert("Change role?",
                isPresented: Binding(get: { newRole != nil }, set: { if !$0 { newRole = nil } }),
                presenting: newRole) { role in
@@ -563,7 +525,7 @@ struct AdminAccountDetailView: View {
         .alert("Ban this account?", isPresented: $confirmBan) {
             Button("Ban", role: .destructive) {
                 guard let user else { return }
-                Task { _ = await model.ban(user) }
+                Task { if await model.ban(user) { onHandled("Banned") } }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -573,7 +535,9 @@ struct AdminAccountDetailView: View {
             Button("Remove", role: .destructive) {
                 guard let user else { return }
                 Task {
-                    if await model.remove(user) { dismiss() }
+                    guard await model.remove(user) else { return }
+                    onHandled("Account removed")
+                    dismiss()
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -684,6 +648,91 @@ struct AdminAccountDetailView: View {
                 .buttonStyle(.gameDestructive)
         }
         .padding(.top, 4)
+    }
+}
+
+// MARK: - Edit a profile
+
+/// Sheet where an admin changes a player's name or takes their photo away.
+private struct AdminEditProfileView: View {
+    let model: AdminAccountsModel
+    let user: User
+    let onSaved: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var removePhoto = false
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+
+    init(model: AdminAccountsModel, user: User, onSaved: @escaping () -> Void) {
+        self.model = model
+        self.user = user
+        self.onSaved = onSaved
+        _name = State(initialValue: user.name)
+    }
+
+    private var photo: String? { user.PFP.flatMap { $0.isEmpty ? nil : $0 } }
+    private var hasChanges: Bool {
+        removePhoto || name.trimmingCharacters(in: .whitespacesAndNewlines) != user.name
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Edit profile").font(.headline).padding(.top, 24)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Name").font(.caption).foregroundStyle(.secondary)
+                    TextField("Name", text: $name)
+                        .autocorrectionDisabled()
+                        .padding(12)
+                        .pqCard(shadow: false)
+                        .onChange(of: name) { errorMessage = nil }
+                }
+
+                if let photo {
+                    HStack(spacing: 12) {
+                        ProfileAvatar(initial: user.initial, photoURL: removePhoto ? nil : photo, size: 56)
+                        Toggle("Remove photo", isOn: $removePhoto).tint(Theme.action)
+                    }
+                }
+
+                if let errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(Theme.danger)
+                }
+
+                Text("The player gets a notification about the change.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Button(isSaving ? "Saving..." : "Save", action: save)
+                    .buttonStyle(.gamePrimary)
+                    .disabled(!hasChanges || isSaving)
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(.gameSecondary)
+            }
+            .foregroundStyle(Theme.ink)
+            .padding()
+        }
+        .presentationDragIndicator(.visible)
+    }
+
+    private func save() {
+        errorMessage = AdminAccountsModel.nameError(name)
+        guard errorMessage == nil else { return }
+        isSaving = true
+        Task {
+            if await model.editProfile(of: user, name: name, removePhoto: removePhoto) {
+                onSaved()
+                dismiss()
+            } else {
+                errorMessage = model.banner?.message ?? "Could not save"
+            }
+            isSaving = false
+        }
     }
 }
 

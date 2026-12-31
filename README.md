@@ -38,6 +38,7 @@ Code: `PolyQuiz/Features/Yusuf-202305253/`.
 | Profile | Photo, stats (games played, win rate, average score, streaks, questions, accuracy), badges (pinned first; tap to open all 12 badges), Share my progress, quiz history → All Games (search, filters, grouped by month) → Game Review, My Progress (Swift Charts: week / month / all-time, by category, activity calendar), My Mistakes (every wrong answer by category, To fix / All), weekly goal ring, Monthly Recap ("Your December": games, accuracy, days played, strongest category, best game, change since last month, share image), Notifications (All / Unread, swipe to delete, read all). Everything updates live from Firestore. |
 | Account | Settings (gear on Profile) opens Edit Profile (photo, username, favourite categories; asks before discarding changes) and Notifications, plus email verification, change email, daily reminder + time, weekly goal, Dark mode (Automatic / Light / Dark), "Show my stats to other players", Change Password, Delete account. |
 | Public profile | Read-only profile of any player (photo, name, role, favourites, stats, badges; never the email). Open it with `PublicProfileView(userID:)` from the leaderboard or rooms; "How others see you" on Profile shows your own. |
+| Friends | Profile → Friends: search players by name or friend code, share your own code, see who added you (Add Back) and your friends. Also from a player's profile, the results of a room and Ranks → Friends. |
 | Daily reminder | Local notification at the time chosen in Settings, only on days you haven't played yet, naming today's challenge and your streak. |
 | Home Screen widget | `PolyQuizWidget` (small and medium): day streak and today's challenge category. |
 
@@ -54,7 +55,7 @@ Firebase console (Firestore → Data) and set `userRole` to `Admin`.
 
 ### Architecture (MVVM)
 
-- **Views:** `Auth.swift` (all login screens), `Home.swift`, `Profile.swift` (all profile / account screens).
+- **Views:** `Auth.swift` (all login screens), `Home.swift`, `Friends.swift`, `Profile.swift` (all profile / account screens).
 - **ViewModels** (`ViewModels/`, `@Observable`): one per screen — `SignUpViewModel`, `LogInViewModel`,
   `ForgotPasswordViewModel`, `HomeViewModel`, `ProfileViewModel`, `EditProfileViewModel`, `ProgressViewModel`,
   `NotificationsViewModel`, `SettingsViewModel`, `ChangePasswordViewModel`, `PhotoCropViewModel`, `HistoryViewModel`,
@@ -81,6 +82,9 @@ Other screens read the logged-in user with `@Environment(SessionStore.self) var 
   (`ViewModels/GameRecorder.swift`). It counts the score from the answers, updates the public stats, reminder and widget,
   and keeps the game on the phone if there is no connection (Firestore sends it later). The Profile stats,
   history, progress and Home streak update straight away (Firestore snapshot listeners wrapped in `AsyncThrowingStream`).
+- **Friends** (`FriendsStore.swift`, `Friends.swift`) — each player keeps the ids they added in `friendIDs` on their own
+  `users/{uid}` document. Nobody can write on another player's document, so "Added you" is a query for the players who have
+  your id in their list. Two players who added each other are friends. The friend code is the first 8 characters of the user id.
 - **Cloudinary** — profile pictures only (the brief allows Cloudinary for media). The photo is cropped to
   512 × 512 on the phone and uploaded with **one `URLSession` request** to an *unsigned* upload preset, so there is
   **no extra library** and **no API secret in the app**; only the picture's web address is stored in Firestore.
@@ -113,11 +117,11 @@ Other screens read the logged-in user with `@Environment(SessionStore.self) var 
 
 ### Tests
 
-`PolyQuizTests/` uses Swift Testing (165 tests): email / password validation, Sign Up and Change Password rules,
+`PolyQuizTests/` uses Swift Testing (185 tests): email / password validation, Sign Up and Change Password rules,
 profile stats, streaks and badges, All Games filters and month groups, My Progress bars and categories, notification
 filter and read-all, daily streak and category, photo crop maths, Cloudinary image addresses, the share image, and
 Edit Profile (fake uploader, discard check), reminder planning, public profile stats and the widget's day rollover, mistakes (fixed / repeated), the activity
-calendar grid, weekly goal counting, the private stats version, the monthly recap (month filter, comparison, days in a row, strongest category), the dark mode setting, the Terms of Service check and saving a finished game (score, place, offline), badge progress from saved games, playing created quizzes, roles, reports and quiz stats, the shared question bank and its difficulty mix, bans — no network needed.
+calendar grid, weekly goal counting, the private stats version, the monthly recap (month filter, comparison, days in a row, strongest category), the dark mode setting, the Terms of Service check and saving a finished game (score, place, offline), badge progress from saved games, playing created quizzes, roles, reports and quiz stats, the shared question bank and its difficulty mix, bans, question types, friends, and what an admin can edit — no network needed.
 
 ### Known limits
 
@@ -156,7 +160,7 @@ Code: `PolyQuiz/Features/Jaffer-202300694/`. Both open from the **Rooms** tab; J
 - `Tournaments.swift` — tournament models, view models and screens. Tournament rounds reuse the game screens from Rooms;
   each player plays a round alone, so the next question opens by itself.
 - `GameFirebase.swift` — every Firestore read and write for both features (snapshot listeners for live updates).
-- `StarterQuizzes.swift` — 9 ready-made quizzes (three per category, 8 questions each), chosen from the shared questions.
+- `StarterQuizzes.swift` — 18 ready-made quizzes (three per category, 8 questions each), chosen from the shared questions.
 - `QuestionBank.swift` — approved quizzes from Firestore plus the ready-made ones, and the mixed questions of a room
   (see [Shared questions](#shared-questions)). The room code is the seed of the shuffle, so every phone gets the same questions in the same order.
 - `PlayableQuiz` (in `QuestionBank.swift`) — an approved quiz ready to play. Its questions and time per question are saved
@@ -200,7 +204,7 @@ admin) and at least two players. `RoomTests` covers typed numbers, lost connecti
 
 - A player's weekly, monthly and category points appear after they open this version of the app once.
 - Room games saved before the speed bonus was kept count 100 for each correct answer.
-- Adding a friend is one-sided: the other player isn't asked to accept.
+- Adding a friend needs no permission. The other player sees it under "Added you" and can add back (see Friends in Yusuf's part).
 
 ## Quiz Creator & Admin Review (Mohammed — 202406536)
 
@@ -209,13 +213,20 @@ Features 7 and 10. Code: `PolyQuiz/Features/Mohammed-202406536/`.
 | Screen | What it does |
 |---|---|
 | My Quizzes (Home → Create) | The creator's quizzes by status, with plays and average score, updated live. |
-| Create Quiz | Title, category, difficulty, time per question and at least 5 questions (multiple choice, True / False, typed answer, or made with AI). It is sent to an admin; an admin's own quiz is published at once. |
+| Create Quiz | Title, category, difficulty, time per question and at least 5 questions (multiple choice, True / False, typed answer, or made with AI). Every type can have a picture and an explanation, and is played in Practice, Rooms and Tournaments. For a typed answer, capital letters, accents, extra spaces and a full stop at the end don't matter, but the spelling does (`TypedAnswer`). It is sent to an admin; an admin's own quiz is published at once. |
 | Review Dashboard (Home → Admin) | Approve, edit, send back or reject quizzes. Opens Reports, Accounts and Tournament requests. |
-| Reports | Reported quizzes and questions: dismiss, or take the quiz down. Reported players are in Accounts. |
-| Accounts | Requests for new roles, reported users, all users with a search, and banned accounts. **Ban account** is on the account page and on a reported player; **Unban** is in the Banned list. |
+| Reports | Everything players reported with a **Report** button, in three tabs: Players, Quizzes and Questions. Tapping a report opens the player's account, the quiz or the question to edit or remove it, which also closes the report. Ban, Unpublish, Remove and Dismiss are on the card too. |
+| Accounts | Requests for new roles, all users with a search, and banned accounts. The account page can **edit the profile** (name, remove the photo), change the role, ban or remove the account. **Unban** is in the Banned list. |
+| Review Quiz | A waiting quiz is approved or rejected. A live quiz can be changed and saved while it stays live (edit, flag or remove a question), taken down, or deleted. |
 
 - **Plays and average score** (`QuizStats.swift`): each player's app keeps `quizPlays` and `playedQuizzes` on their own
   `users/{uid}` document, counted again from their saved games, and the creator's app adds them together.
+- **Reports** (`ReportsStore.swift`): `ReportUserButton`, `ReportQuizButton` and `ReportQuestionButton` are used on player
+  profiles, Ranks, room lobbies and results, the quiz lists and the Practice results. One player has one report per target.
+- **Editing the app's own questions** (`Core/Services/Questions/QuestionEdits.swift`): the questions are in the code, so an admin's
+  change is saved in `questionEdits` on the admin's own `users/{uid}` document, and every phone reads it from the admins'
+  documents. Only an admin can give the Admin role, so nobody else can change a question. The newest change counts. A removed question can be
+  put back from Reports → Questions → Resolved.
 - **Bans:** a ban sets `isSuspended: true` on `users/{uid}`. The banned phone shows "Your account is banned" straight away,
   the Firestore rules stop it from changing its own document, and the player is left out of the leaderboard. Unbanning gives
   back the old status; games and profile are kept. The app can't block the Firebase login itself.
@@ -224,13 +235,16 @@ Features 7 and 10. Code: `PolyQuiz/Features/Mohammed-202406536/`.
 ## Shared questions
 
 Code: `PolyQuiz/Core/Services/Questions/`. Practice, Rooms, Tournaments, the Daily Challenge and the ready-made quizzes
-all use the same 180 questions (`SharedQuestionBank`), each with an explanation:
+all use the same 360 questions (`SharedQuestionBank`), each with an explanation:
 
 | Category | Easy | Medium | Hard |
 |---|---|---|---|
 | General Knowledge | 20 | 20 | 20 |
 | Bahrain | 20 | 20 | 20 |
 | Science | 20 | 20 | 20 |
+| Math | 20 | 20 | 20 |
+| History | 20 | 20 | 20 |
+| Sports | 20 | 20 | 20 |
 
 The difficulty the player picks decides the mix (`QuestionMix`). For 10 questions, and in the same ratio for other lengths:
 
@@ -246,7 +260,7 @@ Reasoning, Memory and Language were removed on 31 December 2026. Games already p
 
 ### Practice flow
 
-`PracticeView` (categories) -> `PracticeSessionScreen` -> `PracticeQuestionView`
+`PracticeView` (category, difficulty, 5 to 20 questions, timer) -> `PracticeSessionScreen` -> `PracticeQuestionView`
 -> `PracticeResultView`. Rules live in `PracticeEngine` (80%+ levels up, under
 40% levels down) and state in `PracticeSession`. Questions come from a
 `QuestionProvider` (`SharedQuestionProvider` uses the [shared questions](#shared-questions),

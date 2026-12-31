@@ -11,12 +11,13 @@
 
 import Foundation
 
-/// The 180 questions that practice, rooms, tournaments and the daily challenge share.
+/// The 360 questions that practice, rooms, tournaments and the daily challenge share.
 enum SharedQuestionBank {
     /// One question: the correct answer first, then three wrong ones, then why.
     typealias Item = (text: String, correct: String, wrong: [String], why: String)
 
-    static let all: [QuizQuestion] = QuizCategory.allCases.flatMap { category in
+    /// The questions as they are written in the app.
+    static let original: [QuizQuestion] = QuizCategory.allCases.flatMap { category in
         QuestionDifficulty.allCases.flatMap { difficulty in
             items(category, difficulty).enumerated().map { index, item in
                 question(item, id: "\(prefix(category))-\(difficulty.rawValue.lowercased())-\(index + 1)",
@@ -25,9 +26,20 @@ enum SharedQuestionBank {
         }
     }
 
-    private static let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+    /// The questions games use: the original ones with the admins' changes (QuestionEdits.swift).
+    private(set) static var all = original
+    private static var byID = Dictionary(uniqueKeysWithValues: original.map { ($0.id, $0) })
 
-    /// e.g. "bh-easy-1". nil when there is no such question.
+    /// Edits questions and takes out the removed ones.
+    static func apply(_ edits: [String: QuestionEdit]) {
+        all = original.compactMap { question in
+            guard let edit = edits[question.id] else { return question }
+            return edit.applied(to: question)
+        }
+        byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+    }
+
+    /// e.g. "bh-easy-1". nil when there is no such question, or an admin removed it.
     static func question(_ id: String) -> QuizQuestion? { byID[id] }
 
     static func questions(in category: QuizCategory) -> [QuizQuestion] {
@@ -38,7 +50,9 @@ enum SharedQuestionBank {
     /// The same generator gives the same questions, so every phone in a game can work them out.
     static func pick(_ category: QuizCategory, _ difficulty: QuestionDifficulty, count: Int,
                      using generator: inout some RandomNumberGenerator) -> [QuizQuestion] {
-        let pool = questions(in: category).shuffled(using: &generator)
+        // the original list is shuffled, so an edit never changes the order of the other questions
+        let pool = original.filter { $0.category == category }.shuffled(using: &generator)
+            .compactMap { question($0.id) }
         let mix = QuestionMix(difficulty, count: count)
         var picked: [QuizQuestion] = []
         for level in QuestionDifficulty.allCases {
@@ -62,6 +76,15 @@ enum SharedQuestionBank {
         case (.science, .easy):            ScienceQuestions.easy
         case (.science, .medium):          ScienceQuestions.medium
         case (.science, .hard):            ScienceQuestions.hard
+        case (.math, .easy):               MathQuestions.easy
+        case (.math, .medium):             MathQuestions.medium
+        case (.math, .hard):               MathQuestions.hard
+        case (.history, .easy):            HistoryQuestions.easy
+        case (.history, .medium):          HistoryQuestions.medium
+        case (.history, .hard):            HistoryQuestions.hard
+        case (.sports, .easy):             SportsQuestions.easy
+        case (.sports, .medium):           SportsQuestions.medium
+        case (.sports, .hard):             SportsQuestions.hard
         }
     }
 
@@ -70,6 +93,9 @@ enum SharedQuestionBank {
         case .generalKnowledge: "gk"
         case .bahrain: "bh"
         case .science: "sc"
+        case .math: "ma"
+        case .history: "hi"
+        case .sports: "sp"
         }
     }
 

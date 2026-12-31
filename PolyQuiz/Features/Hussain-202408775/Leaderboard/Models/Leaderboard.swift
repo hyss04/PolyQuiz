@@ -21,6 +21,9 @@ enum QuizCategoryOption: String, CaseIterable, Identifiable {
     case general = "General Knowledge"
     case bahrain = "Bahrain"
     case science = "Science"
+    case math = "Math"
+    case history = "History"
+    case sports = "Sports"
     var id: String { rawValue }
 }
 

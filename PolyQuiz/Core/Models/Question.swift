@@ -17,6 +17,7 @@ enum QuestionDifficulty: String, Codable, CaseIterable, Identifiable {
 }
 
 /// One question with its options, answer and explanation.
+/// A question with a single option is a "Type answer" question: that option is the answer.
 struct QuizQuestion: Identifiable, Codable, Hashable {
     let id: String
     var prompt: String
@@ -29,6 +30,8 @@ struct QuizQuestion: Identifiable, Codable, Hashable {
     var isFlagged: Bool
     /// Optional, so questions saved without a category still decode.
     var category: QuizCategory?
+    /// Optional picture (JPEG).
+    var imageData: Data?
 
     init(
         id: String = UUID().uuidString,
@@ -40,7 +43,8 @@ struct QuizQuestion: Identifiable, Codable, Hashable {
         explanation: String? = nil,
         isAIGenerated: Bool = false,
         isFlagged: Bool = false,
-        category: QuizCategory? = nil
+        category: QuizCategory? = nil,
+        imageData: Data? = nil
     ) {
         self.id = id
         self.prompt = prompt
@@ -52,6 +56,31 @@ struct QuizQuestion: Identifiable, Codable, Hashable {
         self.isAIGenerated = isAIGenerated
         self.isFlagged = isFlagged
         self.category = category
+        self.imageData = imageData
+    }
+
+    /// The player types the answer instead of choosing it.
+    var isTyped: Bool { options.count == 1 }
+}
+
+/// Checks a typed answer. Capital letters, accents, extra spaces, a full stop at the end and
+/// "the" at the start don't matter; the spelling does.
+enum TypedAnswer {
+    static func matches(_ typed: String, _ correct: String) -> Bool {
+        let answer = normalised(typed)
+        return !answer.isEmpty && answer == normalised(correct)
+    }
+
+    static func normalised(_ text: String) -> String {
+        let words = text
+            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en"))
+            .replacingOccurrences(of: "\u{2019}", with: "'")          // the keyboard's curly apostrophe
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        var result = words
+        while let last = result.last, ".!?,".contains(last), result.count > 1 { result.removeLast() }
+        if result.hasPrefix("the ") { result.removeFirst(4) }
+        return result.trimmingCharacters(in: .whitespaces)
     }
 }
 

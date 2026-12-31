@@ -36,7 +36,7 @@ final class PolyLeaderboardViewModel: ObservableObject {
     var state: LeaderboardLoadState {
         guard let data else { return loadError.map { .error($0) } ?? .loading }
         if scope == .friends, data.friendIDs.isEmpty {
-            return .empty("Tap a player in Global and add them as a friend to see how you rank.")
+            return .empty("Find your friends to see how you rank against them.")
         }
         return entries.isEmpty ? .empty("Play a game to be the first on this board.") : .loaded
     }
@@ -75,6 +75,11 @@ final class PolyLeaderboardViewModel: ObservableObject {
             // A ranking that is already on screen stays there.
             loadError = "Check your connection and try again."
         }
+    }
+
+    /// A friend was added or removed on another screen.
+    func friendsChanged(to ids: Set<String>) {
+        data?.friendIDs = ids
     }
 
     func toggleFriend(_ playerID: String) async {

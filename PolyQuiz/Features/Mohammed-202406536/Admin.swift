@@ -66,10 +66,10 @@ struct ReviewDashboardView: View {
 
                 VStack(spacing: 12) {
                     HStack(spacing: 12) {
-                        NavigationLink(title("Reports", quizReports.open.count + questionReports.open.count)) {
+                        NavigationLink(title("Reports", quizReports.open.count + questionReports.open.count + userReports.open.count)) {
                             ReportsView()
                         }
-                        NavigationLink(title("Accounts", accounts.requestCount + userReports.open.count)) {
+                        NavigationLink(title("Accounts", accounts.requestCount)) {
                             AdminAccountsView()
                         }
                     }
@@ -170,11 +170,16 @@ struct ReviewDashboardView: View {
 
 // MARK: - Review one quiz
 
+/// A waiting quiz is approved or rejected here. A live one can be edited, taken down or deleted.
 struct QuizReviewView: View {
     @Environment(\.dismiss) private var dismiss
 
     private let creatorName: String
     private let creatorID: String
+    private let isLive: Bool
+    private let original: CreatorDraft
+    /// Told what was done ("Quiz edited"), so Reports can close the report.
+    private let onHandled: (String) -> Void
     /// The admin's edits and flags stay here until a decision is sent.
     @State private var draft: CreatorDraft
     @State private var reason: String
@@ -182,11 +187,15 @@ struct QuizReviewView: View {
     @State private var editingQuestion: CreatorQuestion?
     @State private var showReject = false
     @State private var showSendBack = false
+    @State private var confirmDelete = false
     @State private var isSaving = false
     @State private var isDone = false
     @State private var banner: GameBanner?
 
-    init(quiz: SubmittedQuiz) {
+    init(quiz: SubmittedQuiz, onHandled: @escaping (String) -> Void = { _ in }) {
+        isLive = quiz.status == .approved
+        original = quiz.draft
+        self.onHandled = onHandled
         creatorName = quiz.creatorName
         creatorID = quiz.creatorID
         _draft = State(initialValue: quiz.draft)
@@ -238,6 +247,12 @@ struct QuizReviewView: View {
             .presentationDetents([.large])
             .presentationBackground(Theme.sheet)
         }
+        .alert("Delete this quiz?", isPresented: $confirmDelete) {
+            Button("Delete", role: .destructive, action: delete)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("\(draft.name) will be deleted for good. This can't be undone.")
+        }
         .sheet(isPresented: $showReject) {
             rejectSheet.presentationDetents([.height(280)]).presentationBackground(Theme.sheet)
         }
@@ -285,6 +300,12 @@ struct QuizReviewView: View {
                 pill("Edit", fill: Theme.surface, textColor: Theme.ink, isSelected: false) {
                     editingQuestion = question
                 }
+                if draft.questions.count > 1 {
+                    pill("Remove", fill: Theme.surface, textColor: Theme.danger, isSelected: false) {
+                        withAnimation { draft.questions.removeAll { $0.id == question.id } }
+                    }
+                    .accessibilityLabel("Remove question \(index + 1)")
+                }
             }
             .disabled(isSaving || isDone)
         }
@@ -325,7 +346,7 @@ struct QuizReviewView: View {
 
     private var reasonField: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Reason for rejection (required if rejecting)")
+            Text(isLive ? "Reason (required to take the quiz down)" : "Reason for rejection (required if rejecting)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             CreatorNoteField(placeholder: "Write the reason here...", text: $reason, isError: reasonMissing)
@@ -343,8 +364,14 @@ struct QuizReviewView: View {
     private var buttons: some View {
         VStack(spacing: 10) {
             HStack(spacing: 12) {
-                Button(isSaving ? "Saving..." : "Approve", action: approveTapped)
-                    .buttonStyle(.gamePrimary)
+                if isLive {
+                    Button(isSaving ? "Saving..." : "Save", action: saveEdits)
+                        .buttonStyle(.gamePrimary)
+                        .disabled(draft == original)
+                } else {
+                    Button(isSaving ? "Saving..." : "Approve", action: approveTapped)
+                        .buttonStyle(.gamePrimary)
+                }
 
                 NavigationLink("Edit") {
                     QuizCreator(editing: draft, onSave: { draft = $0 })
@@ -352,15 +379,21 @@ struct QuizReviewView: View {
                 .buttonStyle(.gameSecondary)
 
                 Button(action: rejectTapped) {
-                    Text("Reject").foregroundStyle(Theme.danger)
+                    Text(isLive ? "Take down" : "Reject").foregroundStyle(Theme.danger)
                 }
                 .buttonStyle(.gameSecondary)
             }
             .disabled(isSaving || isDone)
 
-            Text("The creator is notified of the decision")
+            Button("Delete quiz") { confirmDelete = true }
+                .buttonStyle(.gameDestructive)
+                .disabled(isSaving || isDone)
+
+            Text(isLive ? "Nothing changes for players until you tap Save. Flagged questions are not used in games."
+                        : "The creator is notified of the decision")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 4)
@@ -378,11 +411,45 @@ struct QuizReviewView: View {
     private func rejectTapped() {
         guard !reasonText.isEmpty else {
             reasonMissing = true
-            banner = GameBanner(title: "Reason required to reject",
-                                message: "Write why the quiz was rejected.", style: .error)
+            banner = GameBanner(title: isLive ? "Reason required" : "Reason required to reject",
+                                message: isLive ? "Write why the quiz is taken down."
+                                                : "Write why the quiz was rejected.", style: .error)
             return
         }
         showReject = true
+    }
+
+    /// Saves the changes to a live quiz; players can keep choosing it.
+    private func saveEdits() {
+        finish("Quiz edited", GameBanner(title: "Quiz saved", message: "New games use your version.")) {
+            try await CreatorQuizStore.saveEdits(draft, creatorID: creatorID)
+        }
+    }
+
+    private func delete() {
+        finish("Quiz deleted", GameBanner(title: "Quiz deleted")) {
+            try await CreatorQuizStore.delete(draft.id)
+            try? await CreatorQuizStore.notify(creatorID, kind: .general, title: "Quiz deleted",
+                                               message: "An admin deleted \(draft.name).")
+        }
+    }
+
+    /// Does the work, shows the banner and goes back.
+    private func finish(_ resolution: String, _ success: GameBanner, _ work: @escaping () async throws -> Void) {
+        isSaving = true
+        Task {
+            do {
+                try await work()
+                onHandled(resolution)
+                isDone = true
+                banner = success
+                try? await Task.sleep(for: .seconds(1.8))      // time to read the banner
+                dismiss()
+            } catch {
+                banner = GameBanner(title: "Could not save", message: error.localizedDescription, style: .error)
+            }
+            isSaving = false
+        }
     }
 
     /// Saves the decision and closes the sheet.
@@ -394,6 +461,7 @@ struct QuizReviewView: View {
             do {
                 let notified = try await CreatorQuizStore.review(draft, creatorID: creatorID,
                                                                  status: status, reason: reason)
+                onHandled(status == .approved ? "Quiz approved" : "Quiz taken down")
                 isDone = true
                 banner = GameBanner(title: notified ? "Decision sent to the creator" : "Decision saved",
                                     message: notified ? "\(draft.name) was \(status == .approved ? "approved" : "sent back")."
@@ -412,14 +480,14 @@ struct QuizReviewView: View {
 
     private var rejectSheet: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Reject this quiz?")
+            Text(isLive ? "Take this quiz down?" : "Reject this quiz?")
                 .font(.headline)
                 .padding(.top, 24)
             Text("\(creatorName) will be notified with your reason.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Spacer()
-            Button("Reject") { decide(.rejected, reason: reasonText) }
+            Button(isLive ? "Take down" : "Reject") { decide(.rejected, reason: reasonText) }
                 .buttonStyle(.gameDestructive)
             Button("Cancel") { showReject = false }
                 .buttonStyle(.gameSecondary)

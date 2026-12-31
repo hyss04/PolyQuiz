@@ -39,11 +39,11 @@ struct CreatedQuizTests {
     @Test("Questions that can't be played are left out")
     func unplayable() {
         let flagged = CreatorQuestion(text: "Flagged", options: ["A", "B"], correctIndex: 0, isFlagged: true)
-        let picture = CreatorQuestion(text: "Which flag is this?", options: ["A", "B"], correctIndex: 0, imageData: Data([1]))
+        let noOptions = CreatorQuestion(text: "No options", options: [], correctIndex: 0)
         let broken = CreatorQuestion(text: "No answer", options: ["A", "B"], correctIndex: 7)
         let fifth = CreatorQuestion(text: "Fifth option", options: ["A", "B", "C", "D", "E"], correctIndex: 4)
-        #expect(PlayableQuiz(submitted([flagged, picture, broken, fifth, good]))?.questions.map(\.id) == ["1"])
-        #expect(PlayableQuiz(submitted([flagged, picture, broken, fifth])) == nil)
+        #expect(PlayableQuiz(submitted([flagged, noOptions, broken, fifth, good]))?.questions.map(\.id) == ["1"])
+        #expect(PlayableQuiz(submitted([flagged, noOptions, broken, fifth])) == nil)
         #expect(PlayableQuiz(submitted([])) == nil)
     }
 

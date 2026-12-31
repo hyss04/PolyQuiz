@@ -31,7 +31,9 @@ enum DailyQuestionSet {
         var generator = DailySeededGenerator(seed: seed)
 
         // The list is in the same order on every phone, so the shuffle is identical everywhere.
-        return Array(SharedQuestionBank.all.shuffled(using: &generator).prefix(count))
+        return Array(SharedQuestionBank.original.shuffled(using: &generator)
+            .compactMap { SharedQuestionBank.question($0.id) }
+            .prefix(count))
     }
 }
 

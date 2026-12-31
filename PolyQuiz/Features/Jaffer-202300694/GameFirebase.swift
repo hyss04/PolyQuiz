@@ -7,7 +7,7 @@
 //  Firestore layout:
 //    rooms/{CODE}          code, hostName, category, difficulty, maxPlayers, questionCount,
 //                          isPrivate, status, currentQuestion, quizTitle, secondsPerQuestion,
-//                          questions: [ { id, text, options, correctIndex } ],
+//                          questions: [ { id, text, options, correctIndex, hasPicture } ],
 //                          players: { uid: { name, isHost, isReady, score, answered, finished,
 //                                            heartbeat, joinedAt } }
 //    tournaments/{id}      name, code, hostID, hostName, date, category, maxPlayers, prize,
@@ -294,7 +294,8 @@ final class GameFirebase {
         ["id": question.id,
          "text": question.text,
          "options": question.options,
-         "correctIndex": question.correctIndex]
+         "correctIndex": question.correctIndex,
+         "hasPicture": question.hasPicture]
     }
 
     /// Skips a question that can't be shown, instead of stopping the game.
@@ -302,8 +303,9 @@ final class GameFirebase {
         (value as? [[String: Any]] ?? []).compactMap { data in
             guard let text = data["text"] as? String, let options = data["options"] as? [String],
                   let correct = data["correctIndex"] as? Int,
-                  (2...4).contains(options.count), options.indices.contains(correct) else { return nil }
-            return GameQuestion(id: data["id"] as? String ?? text, text: text, options: options, correctIndex: correct)
+                  (1...4).contains(options.count), options.indices.contains(correct) else { return nil }
+            return GameQuestion(id: data["id"] as? String ?? text, text: text, options: options, correctIndex: correct,
+                                hasPicture: data["hasPicture"] as? Bool ?? false)
         }
     }
 

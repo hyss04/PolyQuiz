@@ -39,7 +39,7 @@ struct ContentView: View {
                     })
 
             case .signedIn(let user):
-                MainTabView()
+                MainTabView(userID: user.id)
                     .id(user.id)
             }
         }
@@ -92,7 +92,13 @@ private struct MainTabView: View {
     @State private var practice = AppSessionStore()
     /// The category Practice should open, set by Home and Profile buttons.
     @State private var practiceRequest: PracticeRequest?
+    /// My friends, used by Profile, Rooms and Ranks.
+    @State private var friends: FriendsStore
     @Environment(SessionStore.self) private var session
+
+    init(userID: String) {
+        _friends = State(initialValue: FriendsStore(userID: userID))
+    }
 
     var body: some View {
         TabView(selection: $practice.selectedTab) {
@@ -120,8 +126,12 @@ private struct MainTabView: View {
         }
         .tint(Color.navyLink)   // navy, cyan in dark mode
         .environment(practice)
+        .environment(friends)
         .onAppear { if let id = session.user?.id { practice.restore(for: id) } }
         .task { await watchBadges() }
+        .task { await QuestionEdits.refresh() }
+        .task { await friends.watchMine() }
+        .task { await friends.watchAddedMe() }
     }
 
     /// Badge progress follows the player's saved games, live, whichever tab is open.

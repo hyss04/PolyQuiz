@@ -38,6 +38,9 @@ struct Room: Identifiable, Codable, Hashable {
         case general   = "General Knowledge"
         case bahrain   = "Bahrain"
         case science   = "Science"
+        case math      = "Math"
+        case history   = "History"
+        case sports    = "Sports"
         var id: String { rawValue }
     }
 
@@ -1279,11 +1282,16 @@ struct CountdownView: View {
 
 // MARK: - Game question (sample questions until the shared Question model is ready)
 
+/// A question as Rooms and Tournaments play it. One option = "Type answer".
 struct GameQuestion: Identifiable, Codable, Hashable {
     var id = UUID().uuidString
     var text: String
     var options: [String]
     var correctIndex: Int
+    /// The picture itself is loaded from the quiz (QuestionBank.pictures).
+    var hasPicture = false
+
+    var isTyped: Bool { options.count == 1 }
 }
 
 extension GameQuestion {
@@ -1322,6 +1330,8 @@ final class GameViewModel {
     private(set) var index = 0
     private(set) var timeLeft: Int
     private(set) var selected: Int?
+    /// What I typed ("Type answer" questions only).
+    private(set) var typedAnswer: String?
     private(set) var phase: Phase = .answering
     private(set) var score = 0
     private(set) var lastPoints = 0
@@ -1359,10 +1369,30 @@ final class GameViewModel {
     }
 
     func select(_ option: Int) {
-        guard phase == .answering else { return }
+        guard phase == .answering, !question.isTyped else { return }
         selected = option
         answered += 1
         phase = .waiting
+    }
+
+    /// Sends a typed answer. An accepted one counts as choosing the only option.
+    func submit(typed text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard phase == .answering, question.isTyped, !text.isEmpty else { return }
+        typedAnswer = text
+        selected = TypedAnswer.matches(text, question.options[0]) ? 0 : nil
+        answered += 1
+        phase = .waiting
+    }
+
+    /// What the answer box of a "Type answer" question shows.
+    var typedPhase: TypedAnswerField.Phase {
+        switch phase {
+        case .answering: .answering
+        case .waiting: .sent(typedAnswer ?? "")
+        case .revealed, .timeUp:
+            .revealed(answer: typedAnswer, isCorrect: answeredCorrectly, correct: question.options[0])
+        }
     }
 
     /// Shows the correct answer. Scoring: 100 for correct + up to 50 for speed.
@@ -1375,12 +1405,12 @@ final class GameViewModel {
             lastPoints = 0
         }
         phase = .revealed
-        record(selected)
+        record(selected.map { question.options[$0] } ?? typedAnswer)
     }
 
-    private func record(_ option: Int?) {
+    private func record(_ answer: String?) {
         answers.append(GameAnswer(question: question.text,
-                                  selected: option.map { question.options[$0] },
+                                  selected: answer,
                                   correct: question.options[question.correctIndex]))
     }
 
@@ -1389,6 +1419,7 @@ final class GameViewModel {
         index += 1
         timeLeft = timeLimit
         selected = nil
+        typedAnswer = nil
         answered = 0
         lastPoints = 0
         phase = .answering
@@ -1401,6 +1432,8 @@ struct QuestionView: View {
     @State var viewModel: GameViewModel
     var liveAnswered: Int? = nil                // real counts in an online room
     var livePlayerCount: Int? = nil
+    /// Pictures by question id; nil while they are loading.
+    var pictures: [String: Data]? = [:]
     var onAnswered: () -> Void = {}
     var onQuestionDone: (() -> Void)? = nil
     var onQuit: () -> Void = {}
@@ -1415,33 +1448,31 @@ struct QuestionView: View {
                 .tint(Theme.action)
                 .accessibilityLabel("Progress")
 
-            Text(viewModel.question.text)
-                .font(.title3.bold())
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 110)
-                .padding()
-                .pqCard()
+            // scrolls, so a picture, long answers and the keyboard all fit; the timer stays on top
+            ScrollView {
+                VStack(spacing: 16) {
+                    questionCard
+                    answerArea
 
-            VStack(spacing: 10) {
-                ForEach(viewModel.question.options.indices, id: \.self) { index in
-                    answerRow(index)
+                    HStack {
+                        Text("\(liveAnswered ?? viewModel.answered)/\(livePlayerCount ?? viewModel.playerCount) answered")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("Score \(viewModel.score.formatted())")
+                            .bold()
+                    }
+                    .font(.caption)
+
+                    statusArea
                 }
+                .padding(.horizontal)
+                .padding(.vertical, 4)
             }
-
-            HStack {
-                Text("\(liveAnswered ?? viewModel.answered)/\(livePlayerCount ?? viewModel.playerCount) answered")
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("Score \(viewModel.score.formatted())")
-                    .bold()
-            }
-            .font(.caption)
-
-            statusArea
-
-            Spacer(minLength: 0)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+            .padding(.horizontal, -16)          // room for the shadows of the cards
         }
-        .padding()
+        .padding([.horizontal, .top])
         .frame(maxWidth: 600)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.background.ignoresSafeArea())
@@ -1449,6 +1480,37 @@ struct QuestionView: View {
         .task(id: viewModel.phase) { await runPhase() }
         .onChange(of: viewModel.phase) { _, phase in
             if phase == .waiting || phase == .timeUp { onAnswered() }
+        }
+    }
+
+    /// The question, with its picture when it has one.
+    private var questionCard: some View {
+        let question = viewModel.question
+        return VStack(spacing: 12) {
+            Text(question.text)
+                .font(.title3.bold())
+                .multilineTextAlignment(.center)
+            if question.hasPicture {
+                QuestionPicture(data: pictures?[question.id], didFail: pictures != nil)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: question.isTyped ? 60 : 110)
+        .padding()
+        .pqCard()
+    }
+
+    /// The answer buttons, or a box to type in.
+    @ViewBuilder
+    private var answerArea: some View {
+        if viewModel.question.isTyped {
+            TypedAnswerField(phase: viewModel.typedPhase) { viewModel.submit(typed: $0) }
+                .id(viewModel.index)            // an empty box for every question
+        } else {
+            VStack(spacing: 10) {
+                ForEach(viewModel.question.options.indices, id: \.self) { index in
+                    answerRow(index)
+                }
+            }
         }
     }
 
@@ -1969,6 +2031,7 @@ struct FinalResultsView: View {
             .accessibilityLabel("Rank \(rank), \(player.name), \(player.score) points")
 
             if canReport && !isMe {
+                AddFriendButton(userID: player.id, name: player.name, style: .icon)
                 ReportUserButton(userID: player.id, name: player.name, isCompact: true)
             }
         }
@@ -2055,6 +2118,8 @@ struct GameFlowView: View {
     /// Kept when the game ends, so the podium doesn't change when somebody leaves or plays again.
     @State private var finalPlayers: [RoomPlayer] = []
     @State private var showClosed = false
+    /// Pictures of the quiz by question id; nil until they are loaded.
+    @State private var pictures: [String: Data]?
 
     /// Live players from Firestore, or sample players in previews and tournament rounds.
     private var players: [RoomPlayer] { lobby?.room.players ?? samplePlayers }
@@ -2122,6 +2187,10 @@ struct GameFlowView: View {
                 showClosed = true
             }
             .onChange(of: lobby?.room.currentQuestion) { followHost() }
+            .task {
+                guard let quizID, game.questions.contains(where: \.hasPicture) else { return pictures = [:] }
+                pictures = await QuestionBank.pictures(quizID: quizID)
+            }
             // another tab would pause this phone's timer while the others wait
             .toolbar(stage == .final ? .visible : .hidden, for: .tabBar)
     }
@@ -2142,6 +2211,7 @@ struct GameFlowView: View {
             QuestionView(viewModel: game,
                          liveAnswered: lobby?.answeredCount(question: game.index),
                          livePlayerCount: lobby?.room.players.count,
+                         pictures: pictures,
                          onAnswered: { lobby?.updateMyAnswered(game.index + 1) },
                          onQuestionDone: questionDone,
                          onQuit: { confirmQuit = true })
@@ -2172,6 +2242,7 @@ struct GameFlowView: View {
 
     private var correctAnswerText: String {
         let question = game.question
+        if question.isTyped { return question.options[0] }
         let letter = ["A", "B", "C", "D"][question.correctIndex]
         return "\(letter). \(question.options[question.correctIndex])"
     }

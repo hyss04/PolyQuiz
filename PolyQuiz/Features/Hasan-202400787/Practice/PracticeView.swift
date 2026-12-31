@@ -7,11 +7,11 @@
 
 import SwiftUI
 
-/// First screen of Practice: category, difficulty and timer.
+/// First screen of Practice: category, difficulty, number of questions and timer.
 struct PracticeView: View {
     /// Difficulty to preselect when a category is chosen (the level saved for it).
     let initialDifficulty: (QuizCategory) -> QuestionDifficulty
-    let onStart: (QuizCategory, QuestionDifficulty, Bool) -> Void
+    let onStart: (QuizCategory, QuestionDifficulty, Int, Bool) -> Void
     let onOpenQuizzes: () -> Void
 
     /// Category chosen on Home or Profile; applied when `requestID` changes.
@@ -21,6 +21,7 @@ struct PracticeView: View {
     @State private var search = ""
     @State private var selected: QuizCategory = .generalKnowledge
     @State private var difficulty: QuestionDifficulty = .medium
+    @State private var questionCount = 10
     @State private var timed = false
 
     // Explicit init: a memberwise init is private because of the private
@@ -29,7 +30,7 @@ struct PracticeView: View {
         requestedCategory: QuizCategory? = nil,
         requestID: UUID? = nil,
         initialDifficulty: @escaping (QuizCategory) -> QuestionDifficulty = { _ in .medium },
-        onStart: @escaping (QuizCategory, QuestionDifficulty, Bool) -> Void = { _, _, _ in },
+        onStart: @escaping (QuizCategory, QuestionDifficulty, Int, Bool) -> Void = { _, _, _, _ in },
         onOpenQuizzes: @escaping () -> Void = {}
     ) {
         self.requestedCategory = requestedCategory
@@ -39,8 +40,14 @@ struct PracticeView: View {
         self.onOpenQuizzes = onOpenQuizzes
     }
 
-    /// One row per category on iPhone, side by side on iPad.
-    private let columns = [GridItem(.adaptive(minimum: 230), spacing: Theme.Spacing.md)]
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// Two categories in a row on iPhone, three on iPad, one with very large text.
+    private var columns: [GridItem] {
+        let count = dynamicTypeSize.isAccessibilitySize ? 1 : horizontalSizeClass == .regular ? 3 : 2
+        return Array(repeating: GridItem(.flexible(), spacing: Theme.Spacing.sm), count: count)
+    }
 
     /// The categories that fit the search.
     private var filtered: [QuizCategory] {
@@ -50,6 +57,11 @@ struct PracticeView: View {
             : QuizCategory.allCases.filter {
                 $0.rawValue.localizedCaseInsensitiveContains(query)
             }
+    }
+
+    /// 5 to 20 questions, but never more than the category has.
+    private var countRange: ClosedRange<Int> {
+        5...max(5, min(20, SharedQuestionBank.questions(in: selected).count))
     }
 
     var body: some View {
@@ -69,7 +81,7 @@ struct PracticeView: View {
                         message: "Try a different search."
                     )
                 } else {
-                    LazyVGrid(columns: columns, spacing: Theme.Spacing.md) {
+                    LazyVGrid(columns: columns, spacing: Theme.Spacing.sm) {
                         ForEach(filtered) { category in
                             categoryTile(category)
                         }
@@ -82,14 +94,22 @@ struct PracticeView: View {
 
                 difficultyPicker
 
-                Text("10 questions: \(QuestionMix(difficulty, count: 10).text)")
+                Text(QuestionMix(difficulty, count: questionCount).text)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .accessibilityLabel("Questions: \(QuestionMix(difficulty, count: questionCount).text)")
+
+                Text("Questions")
+                    .font(.title3.bold())
+                    .padding(.top, Theme.Spacing.sm)
+
+                // the same control as in Create Room
+                GameStepperRow(label: "Questions", value: $questionCount, range: countRange)
 
                 timedCard
 
                 Button("Start Practice") {
-                    onStart(selected, difficulty, timed)
+                    onStart(selected, difficulty, questionCount, timed)
                 }
                 .buttonStyle(PQPrimaryButtonStyle())
                 .disabled(!filtered.contains(selected))
@@ -98,6 +118,7 @@ struct PracticeView: View {
             }
             .padding(Theme.Spacing.md)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(Theme.background)
         .onChange(of: requestID, initial: true) {
             if let requestedCategory { selected = requestedCategory }
@@ -167,10 +188,10 @@ struct PracticeView: View {
         return Button {
             selected = category
         } label: {
-            HStack(spacing: Theme.Spacing.md) {
+            HStack(spacing: Theme.Spacing.sm) {
                 Image(systemName: category.icon)
-                    .font(.title2)
-                    .frame(width: 32)
+                    .font(.title3)
+                    .frame(width: 28)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(category.rawValue)
@@ -183,8 +204,8 @@ struct PracticeView: View {
                 Spacer(minLength: 0)
             }
             .foregroundStyle(Theme.ink)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Theme.Spacing.md)
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 86, alignment: .leading)
             .pqCard(
                 fill: isSelected ? Theme.highlight : Theme.surface,
                 shadow: isSelected

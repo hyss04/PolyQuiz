@@ -139,9 +139,9 @@ struct RolesAndReportsTests {
 
     // MARK: Ready-made quizzes
 
-    @Test("9 ready-made quizzes: 3 per category, every question can be played")
+    @Test("18 ready-made quizzes: 3 per category, every question can be played")
     func starterQuizzes() {
-        #expect(StarterQuizzes.all.count == 9)
+        #expect(StarterQuizzes.all.count == 18)
         for category in QuizCategory.allCases {
             #expect(StarterQuizzes.all.filter { $0.category == category }.count == 3)
         }

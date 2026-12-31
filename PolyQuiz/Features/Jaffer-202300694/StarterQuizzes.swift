@@ -2,7 +2,7 @@
 //  StarterQuizzes.swift
 //  PolyQuiz
 //
-//  9 ready-made quizzes (3 per category, 8 questions each), so there is always something to choose in
+//  18 ready-made quizzes (3 per category, 8 questions each), so there is always something to choose in
 //  Practice, Create Room and tournaments, also before any Quiz Creator has published one.
 //  Their questions come from the shared list (Core/Services/Questions), chosen by id.
 //
@@ -20,7 +20,10 @@ enum StarterQuizzes {
                      questions: questionIDs.compactMap { SharedQuestionBank.question($0) })
     }
 
-    static let all: [PlayableQuiz] = [
+    /// Built each time, so a question an admin edited or removed changes here too.
+    static var all: [PlayableQuiz] { definitions.filter { !$0.questions.isEmpty } }
+
+    private static var definitions: [PlayableQuiz] { [
         // MARK: General Knowledge
         quiz("gk-capitals", "World Capitals", .generalKnowledge, .medium,
              ["gk-easy-3", "gk-easy-10", "gk-medium-1", "gk-medium-2",
@@ -52,6 +55,39 @@ enum StarterQuizzes {
               "sc-medium-9", "sc-medium-11", "sc-medium-12", "sc-hard-9"]),
         quiz("sc-elements", "Atoms and Elements", .science, .hard,
              ["sc-medium-2", "sc-medium-4", "sc-medium-16", "sc-medium-20",
-              "sc-hard-4", "sc-hard-5", "sc-hard-14", "sc-hard-19"])
-    ]
+              "sc-hard-4", "sc-hard-5", "sc-hard-14", "sc-hard-19"]),
+
+        // MARK: Math
+        quiz("ma-sums", "Quick Sums", .math, .easy,
+             ["ma-easy-1", "ma-easy-2", "ma-easy-3", "ma-easy-4",
+              "ma-easy-9", "ma-easy-18", "ma-medium-1", "ma-medium-11"]),
+        quiz("ma-shapes", "Shapes and Angles", .math, .medium,
+             ["ma-easy-6", "ma-easy-11", "ma-easy-16", "ma-easy-20",
+              "ma-medium-4", "ma-medium-9", "ma-medium-16", "ma-hard-17"]),
+        quiz("ma-masters", "Math Masters", .math, .hard,
+             ["ma-medium-7", "ma-medium-17", "ma-hard-2", "ma-hard-4",
+              "ma-hard-5", "ma-hard-8", "ma-hard-12", "ma-hard-20"]),
+
+        // MARK: History
+        quiz("hi-ancient", "The Ancient World", .history, .easy,
+             ["hi-easy-1", "hi-easy-7", "hi-easy-10", "hi-easy-14",
+              "hi-easy-17", "hi-easy-18", "hi-medium-11", "hi-hard-10"]),
+        quiz("hi-century", "The 20th Century", .history, .medium,
+             ["hi-easy-6", "hi-easy-11", "hi-medium-8", "hi-medium-14",
+              "hi-medium-15", "hi-medium-16", "hi-hard-4", "hi-hard-13"]),
+        quiz("hi-empires", "Empires and Leaders", .history, .hard,
+             ["hi-medium-1", "hi-medium-3", "hi-medium-4", "hi-medium-19",
+              "hi-hard-2", "hi-hard-6", "hi-hard-12", "hi-hard-17"]),
+
+        // MARK: Sports
+        quiz("sp-football", "Football Fever", .sports, .easy,
+             ["sp-easy-3", "sp-easy-5", "sp-easy-9", "sp-easy-12",
+              "sp-easy-14", "sp-easy-15", "sp-medium-2", "sp-hard-13"]),
+        quiz("sp-olympics", "Olympic Stars", .sports, .medium,
+             ["sp-easy-6", "sp-easy-7", "sp-medium-9", "sp-medium-10",
+              "sp-medium-11", "sp-medium-15", "sp-hard-8", "sp-hard-9"]),
+        quiz("sp-rules", "Rules and Records", .sports, .hard,
+             ["sp-medium-4", "sp-medium-13", "sp-medium-17", "sp-hard-3",
+              "sp-hard-5", "sp-hard-6", "sp-hard-7", "sp-hard-12"])
+    ] }
 }

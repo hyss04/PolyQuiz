@@ -26,6 +26,7 @@ enum ProfileRoute: Hashable {
     case mistakes
     case recap
     case badges
+    case friends
 }
 
 // MARK: - Profile
@@ -39,6 +40,7 @@ struct ProfileView: View {
     @Environment(SessionStore.self) private var session
     /// Badges, their progress and the pinned ones.
     @Environment(AppSessionStore.self) private var app
+    @Environment(FriendsStore.self) private var friends: FriendsStore?
     @State private var profile = ProfileViewModel()
     @State private var settings = SettingsViewModel()
     @State private var path: [ProfileRoute] = []
@@ -129,14 +131,26 @@ struct ProfileView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            NavigationLink(value: ProfileRoute.publicProfile(user.id)) {
-                Label("How others see you", systemImage: "eye")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.navyLink)
-                    .frame(minHeight: 44)
+            AdaptiveStack(spacing: 20) {
+                NavigationLink(value: ProfileRoute.friends) {
+                    Label(friendsTitle, systemImage: "person.2")
+                        .frame(minHeight: 44)
+                }
+                NavigationLink(value: ProfileRoute.publicProfile(user.id)) {
+                    Label("How others see you", systemImage: "eye")
+                        .frame(minHeight: 44)
+                }
             }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.navyLink)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    /// "Friends", with how many players added me and wait for me.
+    private var friendsTitle: String {
+        let new = friends.map { $0.addedMe.subtracting($0.ids).count } ?? 0
+        return new == 0 ? "Friends" : "Friends (\(new) new)"
     }
 
     /// Three tiles in a row; with very large text sizes they wrap onto more rows.
@@ -311,6 +325,8 @@ struct ProfileView: View {
             MonthlyRecapView(profile: profile, onPractice: { onPlay(nil) })
         case .badges:
             BadgesScreen()
+        case .friends:
+            FriendsView()
         }
     }
 }
@@ -2450,6 +2466,7 @@ struct PublicProfileView: View {
                         .frame(maxWidth: .infinity)
                 }
                 identity(player)
+                AddFriendButton(userID: player.id, name: player.name, style: .wide)
                 stats(player.stats ?? PublicStats())
                 badges(player.stats ?? PublicStats())
                 if player.id != session.user?.id {

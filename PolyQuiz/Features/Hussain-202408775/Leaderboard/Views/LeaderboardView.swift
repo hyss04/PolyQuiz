@@ -5,6 +5,7 @@ import Combine
 struct PolyLeaderboardView: View {
     @StateObject private var viewModel = PolyLeaderboardViewModel()
     @Environment(SessionStore.self) private var session
+    @Environment(FriendsStore.self) private var friends: FriendsStore?
     @State private var showInfo = false
 
     private let cyan = Theme.cyan
@@ -21,6 +22,17 @@ struct PolyLeaderboardView: View {
 
                     if viewModel.scope == .category {
                         categoryStrip
+                    }
+
+                    if viewModel.scope == .friends {
+                        NavigationLink { FriendsView() } label: {
+                            Label("Find and add friends", systemImage: "person.badge.plus")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.navyLink)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     Text(refreshText)
@@ -76,6 +88,9 @@ struct PolyLeaderboardView: View {
                 Text(viewModel.errorMessage ?? "")
             }
             .sheet(isPresented: $showInfo) { LeaderboardInfoView() }
+            .onChange(of: friends?.ids) { _, ids in
+                if let ids { viewModel.friendsChanged(to: ids) }
+            }
             .task(id: session.user?.id) {
                 await reload()
                 await refreshEveryMidnight()

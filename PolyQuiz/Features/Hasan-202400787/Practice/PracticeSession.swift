@@ -28,6 +28,8 @@ final class PracticeSession {
 
     private(set) var currentIndex = 0
     private(set) var selectedIndex: Int?
+    /// What the player typed ("Type answer" questions only).
+    private(set) var typedAnswer: String?
     private(set) var isRevealed = false
     private(set) var timeRemaining: Int
     /// Bumps on every reveal / next, so views can restart `.task(id:)` work.
@@ -71,9 +73,26 @@ final class PracticeSession {
     var answeredCount: Int { records.count }
     var correctCount: Int { records.filter(\.isCorrect).count }
 
+    /// The chosen or typed answer. An accepted typed answer counts as the correct text,
+    /// so "manama" is saved as "Manama".
     var selectedAnswer: String? {
+        if currentQuestion.isTyped {
+            return typedAnswer.map { isTypedCorrect ? currentQuestion.options[0] : $0 }
+        }
         guard let selectedIndex, currentQuestion.options.indices.contains(selectedIndex) else { return nil }
         return currentQuestion.options[selectedIndex]
+    }
+
+    private var isTypedCorrect: Bool {
+        guard let typedAnswer, let correct = currentQuestion.options.first else { return false }
+        return TypedAnswer.matches(typedAnswer, correct)
+    }
+
+    /// What the answer box of a "Type answer" question shows.
+    var typedPhase: TypedAnswerField.Phase {
+        isRevealed
+            ? .revealed(answer: typedAnswer, isCorrect: isTypedCorrect, correct: currentQuestion.options.first ?? "")
+            : .answering
     }
 
     func state(forOption index: Int) -> AnswerState {
@@ -86,11 +105,24 @@ final class PracticeSession {
     // MARK: Actions
 
     func select(_ index: Int) {
-        guard !isRevealed, currentQuestion.options.indices.contains(index) else { return }
+        guard !isRevealed, !currentQuestion.isTyped, currentQuestion.options.indices.contains(index) else { return }
         tick()
         if timed, timeRemaining == 0 { return timeOut() }
         selectedIndex = index
-        let isCorrect = index == currentQuestion.correctIndex
+        finish(isCorrect: index == currentQuestion.correctIndex)
+    }
+
+    /// Sends the typed answer.
+    func submit(typed text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isRevealed, currentQuestion.isTyped, !text.isEmpty else { return }
+        tick()
+        if timed, timeRemaining == 0 { return timeOut() }
+        typedAnswer = text
+        finish(isCorrect: isTypedCorrect)
+    }
+
+    private func finish(isCorrect: Bool) {
         if timed, isCorrect, timeRemaining * 2 >= currentQuestion.timeLimitSeconds {
             speedBonuses += 1
         }
@@ -101,6 +133,7 @@ final class PracticeSession {
     func timeOut() {
         guard !isRevealed else { return }
         selectedIndex = nil
+        typedAnswer = nil
         reveal()
     }
 
@@ -116,6 +149,7 @@ final class PracticeSession {
 
         currentIndex += 1
         selectedIndex = nil
+        typedAnswer = nil
         isRevealed = false
         timeRemaining = currentQuestion.timeLimitSeconds
         deadline = Date().addingTimeInterval(Double(timeRemaining))
@@ -154,8 +188,9 @@ final class PracticeSession {
         )
     }
 
+    /// True / False always stays in that order.
     private static func shuffledOptions(_ question: QuizQuestion) -> QuizQuestion {
-        guard question.options.indices.contains(question.correctIndex) else { return question }
+        guard question.options != ["True", "False"], question.options.indices.contains(question.correctIndex) else { return question }
         let correct = question.options[question.correctIndex]
         var copy = question
         copy.options = question.options.shuffled()
